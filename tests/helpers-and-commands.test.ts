@@ -11,6 +11,7 @@ import {
 	isModelAvailableForConfiguredProviders,
 	isValidModelName,
 } from '../shared/models.ts'
+import { buildResponseSchema, stripSchemaAnnotations } from '../shared/schema/buildResponseSchema.ts'
 import { parseAgentAction } from '../shared/schema/parseAgentAction.ts'
 import { getConfiguredProviders, getMissingApiKeyError } from '../worker/do/AgentService.ts'
 import type { Environment } from '../worker/environment.ts'
@@ -235,5 +236,101 @@ test('AgentModelNameManager preserves persisted ChatGPT selections while falling
 	explicitUser.setModelName('claude-opus-5', 'user')
 	explicitUser.applyServerConfig({ configuredProviders: ['mistral'], defaultModel: 'deepseek-v4-1-flash' })
 	assert.equal(explicitUser.getModelName(), 'claude-opus-5')
+})
+
+test('stripSchemaAnnotations and buildResponseSchema preserve property names while stripping schema prose', () => {
+	const synthetic = {
+		type: 'object',
+		title: 'Root title',
+		description: 'Root prose',
+		_systemPromptCategory: 'layout',
+		properties: {
+			title: { type: 'string', description: 'Drop this prose', _systemPromptCategory: 'x' },
+			description: { type: 'string', title: 'Drop this title prose' },
+		},
+		required: ['title', 'description'],
+		default: { title: 'Default value', description: 'Default prose' },
+	}
+	const stripped = stripSchemaAnnotations(synthetic, true) as {
+		title?: unknown
+		description?: unknown
+		_systemPromptCategory?: unknown
+		properties: Record<string, Record<string, unknown>>
+		required: string[]
+		default: Record<string, string>
+	}
+	assert.equal('title' in stripped, false)
+	assert.equal('description' in stripped, false)
+	assert.equal('_systemPromptCategory' in stripped, false)
+	assert.deepEqual(Object.keys(stripped.properties), ['title', 'description'])
+	assert.equal('description' in stripped.properties.title, false)
+	assert.equal('_systemPromptCategory' in stripped.properties.title, false)
+	assert.equal('title' in stripped.properties.description, false)
+	assert.deepEqual(stripped.required, ['title', 'description'])
+	assert.deepEqual(stripped.default, { title: 'Default value', description: 'Default prose' })
+
+	const types = ['map', 'scene', 'widget', 'render_animation', 'graph', 'diagram', 'create', 'update', 'message'] as const
+	const withProse = buildResponseSchema([...types], 'working', { stripDescriptions: false })
+	const noProse = buildResponseSchema([...types], 'working', { stripDescriptions: true })
+	assert.ok(JSON.stringify(noProse).length < JSON.stringify(withProse).length)
+
+	const defs = (noProse.$defs ?? {}) as Record<string, unknown>
+	const resolveNode = (n: unknown): unknown => {
+		if (n && typeof n === 'object' && '$ref' in n && typeof (n as { $ref: unknown }).$ref === 'string') {
+			const ref = (n as { $ref: string }).$ref
+			if (ref.startsWith('#/$defs/')) return defs[ref.slice('#/$defs/'.length)]
+		}
+		return n
+	}
+
+	const schemaNodes: Record<string, unknown>[] = []
+	const mapKeys = new Set(['properties', 'patternProperties', '$defs', 'definitions', 'dependentSchemas'])
+	const literalKeys = new Set(['const', 'default', 'enum', 'examples', 'required', 'dependentRequired'])
+	const visit = (node: unknown) => {
+		if (Array.isArray(node)) {
+			for (const item of node) visit(item)
+			return
+		}
+		if (!node || typeof node !== 'object') return
+		const obj = node as Record<string, unknown>
+		schemaNodes.push(obj)
+		if (Array.isArray(obj.required) && obj.properties && typeof obj.properties === 'object') {
+			const props = obj.properties as Record<string, unknown>
+			for (const reqKey of obj.required) {
+				assert.ok(typeof reqKey === 'string' && reqKey in props, `Missing required property "${String(reqKey)}"`)
+			}
+		}
+		assert.equal('_systemPromptCategory' in obj, false)
+		assert.equal('title' in obj, false)
+		assert.equal('description' in obj, false)
+		for (const [k, v] of Object.entries(obj)) {
+			if (literalKeys.has(k)) continue
+			if (mapKeys.has(k) && v && typeof v === 'object' && !Array.isArray(v)) {
+				for (const child of Object.values(v)) visit(child)
+			} else {
+				visit(v)
+			}
+		}
+	}
+	visit(noProse)
+	assert.ok(schemaNodes.length > 0)
+
+	const actionSchema = (noProse.properties as Record<string, { items: { anyOf?: unknown[]; oneOf?: unknown[] } }>).actions.items
+	const variants = (actionSchema.anyOf ?? actionSchema.oneOf ?? []).map(resolveNode) as Record<string, any>[]
+	const findVariant = (typeName: string) =>
+		variants.find((v) => (resolveNode(v?.properties?._type) as Record<string, any>)?.const === typeName)
+
+	const mapVariant = findVariant('map')
+	assert.ok(mapVariant, 'expected map action schema variant')
+	const framesProp = resolveNode(mapVariant.properties.frames) as Record<string, any>
+	const frameItems = resolveNode(framesProp.items) as Record<string, any>
+	assert.ok('title' in frameItems.properties, 'map frame should keep title property')
+	assert.ok('description' in frameItems.properties, 'map frame should keep description property')
+
+	for (const actionWithTitle of ['scene', 'widget', 'render_animation'] as const) {
+		const variant = findVariant(actionWithTitle)
+		assert.ok(variant, `expected ${actionWithTitle} action schema variant`)
+		assert.ok('title' in variant.properties, `${actionWithTitle} should keep title property`)
+	}
 })
 

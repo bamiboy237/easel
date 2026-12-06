@@ -3,20 +3,42 @@ import { AgentAction, getActionSchemaForMode } from '../types/AgentAction'
 
 const INTERNAL_META_KEYS = new Set<string>(['_systemPromptCategory'])
 const DESCRIPTION_KEYS = new Set<string>(['_systemPromptCategory', 'title', 'description'])
+const SCHEMA_MAP_KEYS = new Set<string>(['properties', 'patternProperties', '$defs', 'definitions', 'dependentSchemas'])
+const LITERAL_KEYS = new Set<string>(['const', 'default', 'enum', 'examples', 'required', 'dependentRequired'])
 
-function stripKeys(obj: unknown, excluded: ReadonlySet<string>): unknown {
-	if (Array.isArray(obj)) {
-		return obj.map((item) => stripKeys(item, excluded))
+function stripSchemaNode(node: unknown, excluded: ReadonlySet<string>): unknown {
+	if (Array.isArray(node)) {
+		return node.map((item) => stripSchemaNode(item, excluded))
 	}
-	if (obj && typeof obj === 'object') {
-		const out: Record<string, unknown> = {}
-		for (const [key, value] of Object.entries(obj)) {
-			if (excluded.has(key)) continue
-			out[key] = stripKeys(value, excluded)
+	if (!node || typeof node !== 'object') {
+		return node
+	}
+	const out: Record<string, unknown> = {}
+	for (const [key, value] of Object.entries(node)) {
+		if (excluded.has(key)) continue
+		if (LITERAL_KEYS.has(key)) {
+			out[key] = value
+		} else if (SCHEMA_MAP_KEYS.has(key) && value && typeof value === 'object' && !Array.isArray(value)) {
+			const mapOut: Record<string, unknown> = {}
+			for (const [entryKey, entrySchema] of Object.entries(value)) {
+				mapOut[entryKey] = stripSchemaNode(entrySchema, excluded)
+			}
+			out[key] = mapOut
+		} else {
+			out[key] = stripSchemaNode(value, excluded)
 		}
-		return out
 	}
-	return obj
+	return out
+}
+
+export function stripSchemaAnnotations(
+	schema: Record<string, unknown>,
+	stripDescriptions: boolean
+): Record<string, unknown> {
+	return stripSchemaNode(schema, stripDescriptions ? DESCRIPTION_KEYS : INTERNAL_META_KEYS) as Record<
+		string,
+		unknown
+	>
 }
 
 const schemaCache = new Map<string, Record<string, unknown>>()
@@ -55,10 +77,7 @@ export function buildResponseSchema(
 	})
 
 	const raw = z.toJSONSchema(schema, { reused: 'ref' })
-	const built = stripKeys(raw, stripDescriptions ? DESCRIPTION_KEYS : INTERNAL_META_KEYS) as Record<
-		string,
-		unknown
-	>
+	const built = stripSchemaAnnotations(raw as Record<string, unknown>, stripDescriptions)
 	schemaCache.set(cacheKey, built)
 	return built
 }

@@ -21,7 +21,7 @@ Before finishing changes, run:
 
 - `easel doctor` (verifies Node.js >= 22, dependencies, `.dev.vars` / env providers, and Python/Manim status)
 - `npm run typecheck` (TypeScript compilation across client, shared, and worker)
-- `npm test` (34 unit, CLI, and sandbox security tests in `tests/*.test.ts`)
+- `npm test` (35 unit, CLI, and sandbox security tests in `tests/*.test.ts`)
 - `npm run build` (Vite 8 Rolldown production client chunks and Worker bundle check)
 - `npm run check:controls -- http://127.0.0.1:5173` (115 Playwright control, slider, and contrast checks against `easel --no-open`)
 - `npm run check:e2e -- http://127.0.0.1:5173` (live multi-board canvas, graph/scene curve, follow-up Undo/Restore, and architecture E2E check)
