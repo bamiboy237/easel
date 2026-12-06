@@ -1,6 +1,7 @@
 import { createContext, memo, ReactNode, useCallback, useContext, useEffect, useState } from 'react'
 import { useEditor, useToasts, useValue } from 'tldraw'
 import { isReferenceBoard } from '../components/ReferenceBoard'
+import type { ServerModelConfig } from './managers/AgentModelNameManager'
 import { TldrawAgent } from './TldrawAgent'
 import { TldrawAgentApp } from './TldrawAgentApp'
 import { VoiceManager } from '../voice/VoiceManager'
@@ -112,7 +113,21 @@ export const TldrawAgentAppProvider = memo(function TldrawAgentAppProvider({
 		const voice = new VoiceManager(defaultAgent, { persist: !!instance.board })
 		;(window as any).voice = voice
 
+		const configAbort = new AbortController()
+		void fetch('/config', { signal: configAbort.signal })
+			.then((res) => (res.ok ? (res.json() as Promise<ServerModelConfig>) : null))
+			.then((config) => {
+				if (!config || configAbort.signal.aborted) return
+				for (const agent of instance.agents.getAgents()) {
+					agent.modelName.applyServerConfig(config)
+				}
+			})
+			.catch(() => {
+				// Best effort: client falls back to DEFAULT_MODEL_NAME if /config is unavailable.
+			})
+
 		return () => {
+			configAbort.abort()
 			voice.dispose()
 			delete (window as any).voice
 			instance.dispose()

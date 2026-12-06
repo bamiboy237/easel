@@ -24,7 +24,7 @@ import {
 import { stripShapeDescription } from './convertTldrawShapeToFocusedShape'
 import { asColor } from './FocusedColor'
 import { convertFocusedFillToTldrawFill } from './FocusedFill'
-import { convertFocusedFontSizeToTldrawFontSizeAndScale } from './FocusedFontSize'
+import { convertFocusedFontSizeToTldrawFontSizeAndScale } from './convertFocusedFontSize'
 import { FocusedGeoShapeType } from './FocusedGeoShapeType'
 import {
 	FocusedArrowShape,
@@ -278,8 +278,8 @@ function convertTextShapeToTldrawShape(
 			break
 		}
 		case 'center': {
-			position.x = focusedShape.x - unpositionedBounds.w / 2
-			position.y = focusedShape.y - unpositionedBounds.h / 2
+			position.x = x - unpositionedBounds.w / 2
+			position.y = y - unpositionedBounds.h / 2
 			break
 		}
 	}

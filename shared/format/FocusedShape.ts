@@ -139,6 +139,15 @@ const FocusedUnknownShape = z
 
 export type FocusedUnknownShape = z.infer<typeof FocusedUnknownShape>
 
+const CREATABLE_FOCUSED_SHAPES = [
+	FocusedGeoShape,
+	FocusedLineShape,
+	FocusedTextShape,
+	FocusedArrowShape,
+	FocusedNoteShape,
+] as const
+export const CreatableFocusedShapeSchema = z.union(CREATABLE_FOCUSED_SHAPES)
+
 const FOCUSED_SHAPES = [
 	FocusedDrawShape,
 	FocusedGeoShape,

@@ -1,7 +1,7 @@
 import z from 'zod'
 import { FocusedColor } from '../format/FocusedColor'
 import { FocusedFillSchema } from '../format/FocusedFill'
-import { FocusedShapeSchema, FocusedTextAnchorSchema } from '../format/FocusedShape'
+import { CreatableFocusedShapeSchema, FocusedShapeSchema, FocusedTextAnchorSchema } from '../format/FocusedShape'
 import { TOOL_GROUP_IDS } from '../toolGroups'
 import { SimpleShapeIdSchema, TodoIdSchema } from '../types/ids-schema'
 
@@ -11,19 +11,6 @@ import { SimpleShapeIdSchema, TodoIdSchema } from '../types/ids-schema'
  *
  * See `SystemPromptCategory.ts` for available values.
  */
-
-// Add Detail Action
-export const AddDetailAction = z
-	.object({
-		_type: z.literal('add-detail'),
-		intent: z.string(),
-	})
-	.meta({
-		title: 'Add Detail',
-		description: 'The AI plans further work so that it can add detail to its work.',
-	})
-
-export type AddDetailAction = z.infer<typeof AddDetailAction>
 
 // Align Action
 export const AlignAction = z
@@ -47,7 +34,7 @@ export const CreateAction = z
 	.object({
 		_type: z.literal('create'),
 		intent: z.string(),
-		shape: FocusedShapeSchema,
+		shape: CreatableFocusedShapeSchema,
 	})
 	.meta({ title: 'Create', description: 'The AI creates a new shape.' })
 

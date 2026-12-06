@@ -1,3 +1,4 @@
+import { BUILT_IN_TEMPLATE_SUMMARIES } from '../../shared/sceneTemplateSummaries'
 import { buildResponseSchema } from '../../shared/schema/buildResponseSchema'
 import type { ModePart } from '../../shared/schema/PromptPartDefinitions'
 import { GROUPED_ACTIONS, TOOL_GROUP_IDS, TOOL_GROUPS, ToolGroupId } from '../../shared/toolGroups'
@@ -9,19 +10,11 @@ import canvasWorkSkill from './skills/canvas-work.md?raw'
 import designSkill from './skills/design.md?raw'
 import drawingSkill from './skills/drawing.md?raw'
 import explainingSkill from './skills/explaining.md?raw'
-import { BUILT_IN_TEMPLATES } from '../../client/shapes/scene/templates'
+
+const systemPromptCache = new Map<string, string>()
 
 /**
- * Build the system prompt for the agent.
- *
- * This is the main instruction set that tells the AI how to behave.
- * The prompt is constructed from modular sections that adapt based on
- * what actions and parts are available.
- *
- * @param prompt - The prompt containing all parts including the mode part.
- * @param opts - Options for building the system prompt.
- * @param opts.withSchema - Whether to include the JSON schema in the system prompt. Defaults to true.
- * @returns The system prompt string.
+ * Build the stable, cacheable core system prompt for the agent.
  */
 export function buildSystemPrompt(
 	prompt: AgentPrompt,
@@ -34,8 +27,12 @@ export function buildSystemPrompt(
 		throw new Error('A mode part is always required.')
 	}
 
-	const { actionTypes, partTypes } = modePart
-	const flags = getSystemPromptFlags(actionTypes, partTypes)
+	const coreActions = getCoreActionTypes(modePart)
+	const cacheKey = `${modePart.modeType}|${withSchema ? '1' : '0'}|${coreActions.join(',')}|${modePart.partTypes.join(',')}`
+	const cached = systemPromptCache.get(cacheKey)
+	if (cached !== undefined) return cached
+
+	const flags = getSystemPromptFlags(coreActions, modePart.partTypes)
 
 	const lines = [
 		buildIntroPromptSection(flags),
@@ -52,7 +49,7 @@ export function buildSystemPrompt(
 	}
 
 	const result = normalizeNewlines(lines.join('\n'))
-
+	systemPromptCache.set(cacheKey, result)
 	return result
 }
 
@@ -68,7 +65,7 @@ const TOOL_GROUP_GUIDES: Partial<Record<ToolGroupId, string>> = {
  * the prompt does not depend on which groups are loaded, so it stays cached.
  */
 function getCoreActionTypes(modePart: ModePart) {
-	return modePart.actionTypes.filter((type) => !GROUPED_ACTIONS.has(type))
+	return modePart.actionTypes.filter((type) => type !== 'unknown' && !GROUPED_ACTIONS.has(type))
 }
 
 function buildToolGroupsIndexSection(modePart: ModePart) {
@@ -109,13 +106,10 @@ export function buildLoadedToolsPrompt(prompt: AgentPrompt): string {
 	return normalizeNewlines(`\n${sections.join('\n')}`)
 }
 
-/**
- * The built-in scene templates. They never change, so they live in the cached
- * system prompt; templates a user saved on the board come with each request.
- */
 function buildTemplatesSection() {
-	const rows = BUILT_IN_TEMPLATES.map(
-		(t) => `  - ${t.id}: ${t.title}, for ${t.useFor}. Params: ${t.params.map((p) => `${p.name} (${p.min} to ${p.max})`).join(', ')}.`
+	const rows = BUILT_IN_TEMPLATE_SUMMARIES.map(
+		(t) =>
+			`  - ${t.id}: ${t.title}, for ${t.useFor}. Params: ${t.params.map((p) => `${p.name} (${p.min} to ${p.max})`).join(', ')}.`
 	)
 	return `## Scene templates
 

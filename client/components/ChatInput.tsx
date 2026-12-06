@@ -134,16 +134,30 @@ function StopGlyph() {
 	)
 }
 
+const MODEL_LABELS: Record<string, string> = {
+	gpt: 'GPT',
+	deepseek: 'DeepSeek',
+	glm: 'GLM',
+}
+
 /**
- * A model's ID as words: "muse-wonder-1.0" reads "Muse Wonder 1.0", "gpt-6.1-sol"
- * reads "GPT 6.1 Sol", and "claude-haiku-4-5" reads "Claude Haiku 4.5".
+ * A model's ID as words: "deepseek-v4-1-flash" reads "DeepSeek V4.1 Flash",
+ * "zai-glm-5-4" reads "GLM 5.4", and "claude-haiku-4-5" reads "Claude Haiku 4.5".
  */
 export function formatModelName(name: string): string {
 	const words: string[] = []
 	for (const part of name.split('-')) {
+		if (part === 'zai') continue
+		if (/^v\d+$/i.test(part)) {
+			words.push(`V${part.slice(1)}`)
+			continue
+		}
 		const previous = words[words.length - 1]
-		if (/^\d+$/.test(part) && previous && /^[\d.]+$/.test(previous)) words[words.length - 1] = `${previous}.${part}`
-		else words.push(part === 'gpt' ? 'GPT' : part.charAt(0).toUpperCase() + part.slice(1))
+		if (/^\d+$/.test(part) && previous && /^V?[\d.]+$/.test(previous)) {
+			words[words.length - 1] = `${previous}.${part}`
+		} else {
+			words.push(MODEL_LABELS[part] ?? part.charAt(0).toUpperCase() + part.slice(1))
+		}
 	}
 	return words.join(' ')
 }

@@ -1,6 +1,6 @@
 ## Design that looks considered
 
-Good board work looks like one designer made it on purpose. Most of that comes from restraint and consistency, not decoration. These rules use the board's own tools: geo shapes, `text`, `line`, `arrow`, `note`, and `pen` paths, the named colors, and the four fills.
+Good board work looks like one designer made it on purpose. Most of that comes from restraint and consistency, not decoration. These rules use the board's own tools: geo shapes, `text`, `line`, `arrow`, `note`, and `pen` paths, the named colors, and the five fills.
 
 Adapted from the concept-diagrams skill (Hermes Agent, MIT), the diagram-design skill (BlueOak-1.0.0), and the excalidraw-diagram skill.
 

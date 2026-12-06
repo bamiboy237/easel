@@ -1,7 +1,9 @@
 import { ExecutionContext } from '@cloudflare/workers-types'
 import { WorkerEntrypoint } from 'cloudflare:workers'
 import { AutoRouter, error, IRequest, RequestHandler } from 'itty-router'
+import { getDefaultModelForProviders } from '../shared/models'
 import { Environment } from './environment'
+import { getConfiguredProviders } from './do/AgentService'
 import { appendCommands, appendTranscript, loadBoard, loadTranscripts, saveSnapshot } from './routes/board'
 import { stream } from './routes/stream'
 import { createVoiceConversation, createVoiceSession } from './routes/voice'
@@ -35,6 +37,13 @@ const router = AutoRouter<IRequest, [env: Environment, ctx: ExecutionContext]>({
 		return error(e)
 	},
 })
+	.get('/config', requireLocalPage, (_request, env) => {
+		const configuredProviders = getConfiguredProviders(env)
+		return Response.json({
+			configuredProviders,
+			defaultModel: getDefaultModelForProviders(new Set(configuredProviders)),
+		})
+	})
 	.post('/stream', requireLocalPage, stream)
 	.post('/voice/session', requireLocalPage, createVoiceSession)
 	.post('/voice/conversation', requireLocalPage, createVoiceConversation)

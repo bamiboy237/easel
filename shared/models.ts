@@ -1,5 +1,5 @@
 export type AgentModelName = keyof typeof AGENT_MODEL_DEFINITIONS
-export type AgentModelProvider = 'openai' | 'anthropic' | 'google' | 'meta' | 'chatgpt'
+export type AgentModelProvider = 'openai' | 'anthropic' | 'google' | 'mistral' | 'meta' | 'chatgpt'
 
 /** Adaptive-thinking mode passed to the Anthropic provider. */
 export type AnthropicThinking = 'adaptive' | 'disabled'
@@ -7,7 +7,7 @@ export type AnthropicThinking = 'adaptive' | 'disabled'
 /** Effort level passed to the Anthropic provider (Opus 4.6+/Sonnet 4.6+; not supported on Haiku 4.5). */
 export type AnthropicEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 
-/** Reasoning effort passed to the OpenAI provider. */
+/** Reasoning effort passed to OpenAI / Mistral providers. */
 export type OpenAIReasoningEffort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 
 /** Thinking level passed to the Google provider. */
@@ -47,9 +47,13 @@ export interface OpenAIModelDefinition extends BaseAgentModelDefinition {
 	reasoningEffort: OpenAIReasoningEffort
 }
 
+export interface MistralModelDefinition extends BaseAgentModelDefinition {
+	provider: 'mistral'
+	reasoningEffort: OpenAIReasoningEffort
+}
+
 export interface MetaModelDefinition extends BaseAgentModelDefinition {
 	provider: 'meta'
-	reasoningEffort: OpenAIReasoningEffort
 }
 
 export interface ChatGPTModelDefinition extends BaseAgentModelDefinition {
@@ -61,10 +65,37 @@ export type AgentModelDefinition =
 	| AnthropicModelDefinition
 	| GoogleModelDefinition
 	| OpenAIModelDefinition
+	| MistralModelDefinition
 	| MetaModelDefinition
 	| ChatGPTModelDefinition
 
 export const AGENT_MODEL_DEFINITIONS = {
+	// Mistral API models (supports DeepSeek, Mistral Large, and GLM)
+	'deepseek-v4-1-flash': {
+		name: 'deepseek-v4-1-flash',
+		id: 'deepseek-v4-1-flash-1017',
+		provider: 'mistral',
+		supportsPrefill: false,
+		supportsTemperature: false,
+		reasoningEffort: 'medium',
+	},
+	'mistral-large-4': {
+		name: 'mistral-large-4',
+		id: 'mistral-large-4',
+		provider: 'mistral',
+		supportsPrefill: false,
+		supportsTemperature: false,
+		reasoningEffort: 'medium',
+	},
+	'zai-glm-5-4': {
+		name: 'zai-glm-5-4',
+		id: 'zai-glm-5-4',
+		provider: 'mistral',
+		supportsPrefill: false,
+		supportsTemperature: false,
+		reasoningEffort: 'medium',
+	},
+
 	// Meta models
 	'muse-wonder-1.0': {
 		name: 'muse-wonder-1.0',
@@ -72,7 +103,6 @@ export const AGENT_MODEL_DEFINITIONS = {
 		provider: 'meta',
 		supportsPrefill: false,
 		supportsTemperature: false,
-		reasoningEffort: 'medium',
 	},
 
 	// ChatGPT plan models, served through chatgpt/helper.ts
@@ -173,6 +203,21 @@ export const AGENT_MODEL_DEFINITIONS = {
 } as const
 
 export const DEFAULT_MODEL_NAME: AgentModelName = 'gpt-6.1-terra-plan'
+
+const PROVIDER_DEFAULT_ORDER: { provider: AgentModelProvider; model: AgentModelName }[] = [
+	{ provider: 'mistral', model: 'deepseek-v4-1-flash' },
+	{ provider: 'openai', model: 'gpt-6.1-terra' },
+	{ provider: 'anthropic', model: 'claude-sonnet-5' },
+	{ provider: 'google', model: 'gemini-3.8-flash' },
+	{ provider: 'meta', model: 'muse-wonder-1.0' },
+]
+
+export function getDefaultModelForProviders(configured: ReadonlySet<AgentModelProvider>): AgentModelName {
+	for (const entry of PROVIDER_DEFAULT_ORDER) {
+		if (configured.has(entry.provider)) return entry.model
+	}
+	return DEFAULT_MODEL_NAME
+}
 
 /**
  * Check if a string is a valid AgentModelName.

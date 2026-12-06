@@ -1,9 +1,19 @@
-MODEL_API_KEY=your_meta_model_api_key_here
-# Optional. Route Meta Model API requests through a relay, for example when the worker has no DNS.
-# MODEL_API_BASE_URL=http://127.0.0.1:8789/v1
-# Voice and mark and speak. An OpenAI API key with access to the Realtime API.
+# Mistral API (supports DeepSeek V4.1 Flash, Mistral Large 4, GLM 5.4)
+MISTRAL_API_KEY=
+# Optional. Override the Mistral API base URL.
+# MISTRAL_API_BASE_URL=https://api.mistral.ai/v1
+
+# OpenAI (used for OpenAI models and Voice / Mark and speak)
 OPENAI_API_KEY=
-# Google Gemini API key from Google AI Studio (e.g. GEMINI_API_KEY or GOOGLE_API_KEY).
-GEMINI_API_KEY=
-# Optional. Route OpenAI requests through a relay. Leave it out on a normal machine.
+# Optional. Route OpenAI requests through a local relay.
 # OPENAI_API_BASE_URL=
+
+# Google Gemini
+GEMINI_API_KEY=
+
+# Anthropic Claude
+ANTHROPIC_API_KEY=
+
+# Meta Model API
+# MODEL_API_KEY=your_meta_model_api_key_here
+# MODEL_API_BASE_URL=http://127.0.0.1:8789/v1

@@ -250,7 +250,7 @@ export class TldrawAgent {
 			this.context.setItems(state.contextItems)
 		}
 		if (state.modelName) {
-			this.modelName.setModelName(state.modelName)
+			this.modelName.setModelName(state.modelName, 'persisted')
 		}
 		if (state.debugFlags) {
 			this.debug.setDebugFlags(state.debugFlags)

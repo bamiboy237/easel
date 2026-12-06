@@ -8,9 +8,7 @@ import motion from './animationPatterns/motion.py?raw'
  * agent only sends a title and a brief; these prompts hold everything about
  * Manim, the board's look, and the helpers, so the agent's own prompt stays small.
  */
-const ANIMATION_RULES = `You write one short teaching animation in Manim Community Edition 0.22, for a whiteboard app. It plays as a video on the board, beside the teacher's other work. The bar is a really good, artistic teacher: one clear idea, built up step by step, calm and precise, beautiful on paper.
-
-Reply with exactly one fenced \`\`\`python code block holding the whole file, and nothing else. Keep it under about 90 lines: use the helpers below instead of writing styling by hand. A shorter file is written and rendered sooner, and the viewer is waiting for it.
+export const ANIMATION_RULES = `You write one short teaching animation in Manim Community Edition 0.22, for a whiteboard app. It plays as a video on the board, beside the teacher's other work. The bar is a really good, artistic teacher: one clear idea, built up step by step, calm and precise, beautiful on paper.
 
 ## The file
 
@@ -117,6 +115,8 @@ export function closestPattern(title: string, brief: string): PatternKind {
 export function animationWriterPrompt(title: string, brief: string): string {
 	const pattern = PATTERNS[closestPattern(title, brief)]
 	return `${ANIMATION_RULES}
+
+Reply with exactly one fenced \`\`\`python code block holding the whole file, and nothing else. Keep it under about 90 lines: use the helpers below instead of writing styling by hand. A shorter file is written and rendered sooner, and the viewer is waiting for it.
 
 ## Reference pattern
 

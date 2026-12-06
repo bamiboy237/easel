@@ -1,7 +1,6 @@
 import type { AgentAction } from '../../shared/types/AgentAction'
 import type { PromptPart } from '../../shared/types/PromptPart'
 // Import action utils to ensure they register themselves
-import { AddDetailActionUtil } from '../actions/AddDetailActionUtil'
 import { AlignActionUtil } from '../actions/AlignActionUtil'
 import { CreateActionUtil } from '../actions/CreateActionUtil'
 import { DeleteActionUtil } from '../actions/DeleteActionUtil'
@@ -44,7 +43,6 @@ import { BlurryShapesPartUtil } from '../parts/BlurryShapesPartUtil'
 import { CanvasLintsPartUtil } from '../parts/CanvasLintsPartUtil'
 import { ChatHistoryPartUtil } from '../parts/ChatHistoryPartUtil'
 import { ContextItemsPartUtil } from '../parts/ContextItemsPartUtil'
-import { DataPartUtil } from '../parts/DataPartUtil'
 import { DebugPartUtil } from '../parts/DebugPartUtil'
 import { MessagesPartUtil } from '../parts/MessagesPartUtil'
 import { ModelNamePartUtil } from '../parts/ModelNamePartUtil'
@@ -52,7 +50,6 @@ import { ModePartUtil } from '../parts/ModePartUtil'
 import { PeripheralShapesPartUtil } from '../parts/PeripheralShapesPartUtil'
 import { ScreenshotPartUtil } from '../parts/ScreenshotPartUtil'
 import { SelectedShapesPartUtil } from '../parts/SelectedShapesPartUtil'
-import { TimePartUtil } from '../parts/TimePartUtil'
 import { BoardFactsPartUtil } from '../parts/BoardFactsPartUtil'
 import { SceneTemplatesPartUtil } from '../parts/SceneTemplatesPartUtil'
 import { TodoListPartUtil } from '../parts/TodoListPartUtil'
@@ -120,7 +117,6 @@ export const AGENT_MODE_DEFINITIONS = [
 
 			// Request
 			MessagesPartUtil.type,
-			DataPartUtil.type,
 			ContextItemsPartUtil.type,
 
 			// Viewport
@@ -149,7 +145,6 @@ export const AGENT_MODE_DEFINITIONS = [
 
 			// Metadata
 			SceneTemplatesPartUtil.type,
-			TimePartUtil.type,
 		],
 
 		/**
@@ -166,7 +161,6 @@ export const AGENT_MODE_DEFINITIONS = [
 			// Planning
 			ThinkActionUtil.type,
 			ReviewActionUtil.type,
-			AddDetailActionUtil.type,
 			MapActionUtil.type,
 			UpsertTodoListItemActionUtil.type,
 			SetMyViewActionUtil.type,

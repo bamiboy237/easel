@@ -1,5 +1,5 @@
 import type { ToolGroupId } from '../toolGroups'
-import { BoxModel, JsonValue } from 'tldraw'
+import { BoxModel } from 'tldraw'
 import { BlurryShape } from '../format/BlurryShape'
 import { FocusedShape } from '../format/FocusedShape'
 import { PeripheralShapeCluster } from '../format/PeripheralShapesCluster'
@@ -39,11 +39,6 @@ export interface ContextItemsPart {
 	requestSource: AgentRequest['source']
 }
 
-export interface DataPart {
-	type: 'data'
-	data: JsonValue[]
-}
-
 export interface MessagesPart {
 	type: 'messages'
 	agentMessages: string[]
@@ -79,11 +74,6 @@ export interface SelectedShapesPart {
 export interface SceneTemplatesPart {
 	type: 'sceneTemplates'
 	templates: { id: string; title: string; useFor: string; params: string[]; saved: boolean }[]
-}
-
-export interface TimePart {
-	type: 'time'
-	time: string
 }
 
 export interface TodoListPart {
@@ -349,10 +339,8 @@ function buildHistoryItemMessage(item: ChatHistoryItem, priority: number): Agent
 				return null
 			}
 
-			const role =
-				item.promptSource === 'user' || item.promptSource === 'other-agent' ? 'user' : 'assistant'
 			return {
-				role,
+				role: 'user',
 				content,
 				priority,
 			}
@@ -458,21 +446,6 @@ export const ContextItemsPartDefinition: PromptPartDefinition<ContextItemsPart> 
 	},
 }
 
-// Data
-export const DataPartDefinition: PromptPartDefinition<DataPart> = {
-	type: 'data',
-	priority: 200, // API data should come right before the user message but after most other parts
-	buildContent: ({ data }) => {
-		if (data.length === 0) return []
-
-		const formattedData = data.map((item) => {
-			return `${JSON.stringify(item)}`
-		})
-
-		return ["Here's the data you requested:", ...formattedData]
-	},
-}
-
 // Messages
 export const MessagesPartDefinition: PromptPartDefinition<MessagesPart> = {
 	type: 'messages',
@@ -549,19 +522,14 @@ export const SceneTemplatesPartDefinition: PromptPartDefinition<SceneTemplatesPa
 	type: 'sceneTemplates',
 	priority: -90,
 	buildContent({ templates }: SceneTemplatesPart) {
-		if (!templates || templates.length === 0) return []
+		const saved = (templates ?? []).filter((t) => t.saved)
+		if (saved.length === 0) return []
 		const line = (t: SceneTemplatesPart['templates'][number]) =>
 			`  - ${t.id}: ${t.title}, for ${t.useFor}. Params: ${t.params.join(', ')}.`
-		const builtIn = templates.filter((t) => !t.saved)
-		const saved = templates.filter((t) => t.saved)
 		return [
 			[
-				...(builtIn.length > 0
-					? ['Scene templates you can place with scene_template. These are checked and verified, so prefer one when it fits:', ...builtIn.map(line)]
-					: []),
-				...(saved.length > 0
-					? ['Saved on this board by a person, not verified; use one when the user asks for it or it clearly fits:', ...saved.map(line)]
-					: []),
+				'Saved on this board by a person, not verified; use one when the user asks for it or it clearly fits:',
+				...saved.map(line),
 			].join('\n'),
 		]
 	},
@@ -595,17 +563,6 @@ export const BoardFactsPartDefinition: PromptPartDefinition<BoardFactsPart> = {
 		if (quantities.length > 0) lines.push('Values written on the board:', ...quantities.map((q) => `  - "${q}"`))
 		if (names.length > 0) lines.push('Names and titles on the board:', ...names.map((n) => `  - "${n}"`))
 		return [lines.join('\n')]
-	},
-}
-
-// Time
-export const TimePartDefinition: PromptPartDefinition<TimePart> = {
-	type: 'time',
-	// Just before the user's message: it changes every minute, so everything
-	// before it can be served from the provider's prompt cache.
-	priority: 150,
-	buildContent({ time }: TimePart) {
-		return [`The user's current time is: ${time}`]
 	},
 }
 

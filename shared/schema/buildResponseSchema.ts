@@ -1,34 +1,47 @@
 import z from 'zod'
-import { ActionMeta, AgentAction, getActionSchemaForMode } from '../types/AgentAction'
+import { AgentAction, getActionSchemaForMode } from '../types/AgentAction'
 
-/**
- * Internal meta keys that should be stripped from the JSON schema.
- * These are added via .meta() in action schemas but shouldn't be sent to the model.
- */
-const INTERNAL_META_KEYS: Set<string> = new Set([
-	'_systemPromptCategory',
-] satisfies (keyof ActionMeta)[])
+const INTERNAL_META_KEYS = new Set<string>(['_systemPromptCategory'])
+const DESCRIPTION_KEYS = new Set<string>(['_systemPromptCategory', 'title', 'description'])
 
-/**
- * Recursively strips internal meta fields from a JSON schema.
- * Only removes explicitly listed internal keys, preserving all other fields.
- */
-export function stripInternalMeta(obj: object): object {
+function stripKeys(obj: unknown, excluded: ReadonlySet<string>): unknown {
 	if (Array.isArray(obj)) {
-		return obj.map(stripInternalMeta)
+		return obj.map((item) => stripKeys(item, excluded))
 	}
 	if (obj && typeof obj === 'object') {
-		return Object.fromEntries(
-			Object.entries(obj)
-				.filter(([key]) => !INTERNAL_META_KEYS.has(key))
-				.map(([key, value]) => [key, stripInternalMeta(value)])
-		)
+		const out: Record<string, unknown> = {}
+		for (const [key, value] of Object.entries(obj)) {
+			if (excluded.has(key)) continue
+			out[key] = stripKeys(value, excluded)
+		}
+		return out
 	}
 	return obj
 }
 
-export function buildResponseSchema(actionTypes: AgentAction['_type'][], mode: string) {
-	const actionSchemas = actionTypes
+const schemaCache = new Map<string, Record<string, unknown>>()
+
+export interface BuildResponseSchemaOptions {
+	/**
+	 * Omit human-readable `title`/`description` prose from the JSON schema, e.g.
+	 * when the same prose already lives in the cached system prompt. Cuts
+	 * ~14k schema tokens on providers with native `json_schema` output.
+	 */
+	stripDescriptions?: boolean
+}
+
+export function buildResponseSchema(
+	actionTypes: AgentAction['_type'][],
+	mode: string,
+	opts: BuildResponseSchemaOptions = {}
+): Record<string, unknown> {
+	const stripDescriptions = !!opts.stripDescriptions
+	const filteredTypes = actionTypes.filter((type) => type !== 'unknown')
+	const cacheKey = `${mode}|${stripDescriptions ? '1' : '0'}|${filteredTypes.join(',')}`
+	const cached = schemaCache.get(cacheKey)
+	if (cached) return cached
+
+	const actionSchemas = filteredTypes
 		.map((type) => getActionSchemaForMode(type, mode))
 		.filter((schema) => schema !== undefined)
 
@@ -41,5 +54,11 @@ export function buildResponseSchema(actionTypes: AgentAction['_type'][], mode: s
 		actions: z.array(actionSchema),
 	})
 
-	return stripInternalMeta(z.toJSONSchema(schema, { reused: 'ref' }))
+	const raw = z.toJSONSchema(schema, { reused: 'ref' })
+	const built = stripKeys(raw, stripDescriptions ? DESCRIPTION_KEYS : INTERNAL_META_KEYS) as Record<
+		string,
+		unknown
+	>
+	schemaCache.set(cacheKey, built)
+	return built
 }

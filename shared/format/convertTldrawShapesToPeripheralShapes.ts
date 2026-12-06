@@ -9,12 +9,15 @@ export function convertTldrawShapesToPeripheralShapes(
 	if (shapes.length === 0) return []
 	const groups: { shapes: TLShape[]; bounds: Box; numberOfShapes: number }[] = []
 
-	const expandedBounds = shapes.map((shape) => {
-		return {
+	const expandedBounds: { shape: TLShape; bounds: Box }[] = []
+	for (const shape of shapes) {
+		const masked = editor.getShapeMaskedPageBounds(shape)
+		if (!masked) continue
+		expandedBounds.push({
 			shape,
-			bounds: editor.getShapeMaskedPageBounds(shape)!.clone().expandBy(padding),
-		}
-	})
+			bounds: masked.clone().expandBy(padding),
+		})
+	}
 	for (let i = 0; i < expandedBounds.length; i++) {
 		const item = expandedBounds[i]
 		if (i === 0) {

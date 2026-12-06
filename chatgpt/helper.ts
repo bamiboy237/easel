@@ -89,6 +89,7 @@ function base64Url(bytes: Buffer) {
 async function requestTokens(params: Record<string, string>): Promise<TokenResponse> {
 	const response = await fetch(TOKEN_URL, {
 		method: 'POST',
+		signal: AbortSignal.timeout(15_000),
 		headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
 		body: new URLSearchParams({ ...params, resource: OPENAI_API }),
 	})
@@ -104,14 +105,20 @@ function withTokens(credentials: Credentials, tokens: TokenResponse): Credential
 		access_token: tokens.access_token,
 		refresh_token: tokens.refresh_token,
 		id_token: tokens.id_token ?? credentials.id_token,
-		scopes: tokens.scope.split(' '),
+		scopes: tokens.scope ? tokens.scope.split(' ').filter(Boolean) : credentials.scopes,
 		expires_at: Date.now() + tokens.expires_in * 1000,
 	}
 }
 
 async function validateIdToken(idToken: string, clientId: string, nonce: string) {
-	const discovery = await fetch(`${ISSUER}/.well-known/openid-configuration`)
-	const { jwks_uri: jwksUri } = (await discovery.json()) as { jwks_uri: string }
+	const discovery = await fetch(`${ISSUER}/.well-known/openid-configuration`, {
+		signal: AbortSignal.timeout(15_000),
+	})
+	if (!discovery.ok) {
+		throw new Error(`OIDC discovery failed with status ${discovery.status}`)
+	}
+	const { jwks_uri: jwksUri } = (await discovery.json()) as { jwks_uri?: string }
+	if (!jwksUri) throw new Error('OIDC discovery did not return jwks_uri')
 	const { payload } = await jwtVerify(idToken, createRemoteJWKSet(new URL(jwksUri)), {
 		issuer: ISSUER,
 		audience: clientId,
@@ -126,38 +133,49 @@ interface AuthorizationResult {
 	clientId: string
 }
 
+const LOGIN_TIMEOUT_MS = 5 * 60_000
+
 function waitForCallback(state: string, knownClientId: string | undefined) {
 	let callbackServer: Server
+	let timeoutId: NodeJS.Timeout | undefined
 	const result = new Promise<AuthorizationResult>((resolve, reject) => {
+		timeoutId = setTimeout(() => reject(new Error('Sign-in timed out')), LOGIN_TIMEOUT_MS)
 		callbackServer = createServer((request, response) => {
 			const url = new URL(request.url ?? '/', REDIRECT_URI)
 			if (url.pathname !== '/auth/callback') {
 				response.writeHead(404).end()
 				return
 			}
-			response.writeHead(200, { 'Content-Type': 'text/plain' })
-			response.end('You can close this tab and return to Easel.')
-
+			// Ignore mismatched states without tearing down the real sign-in flow.
 			if (url.searchParams.get('state') !== state) {
-				reject(new Error('Sign-in state does not match'))
+				response.writeHead(400, { 'Content-Type': 'text/plain' })
+				response.end('Invalid sign-in state.')
 				return
 			}
 			const oauthError = url.searchParams.get('error')
 			if (oauthError) {
+				response.writeHead(400, { 'Content-Type': 'text/plain' })
+				response.end('Sign-in failed. You can close this tab.')
 				reject(new Error(`Sign-in failed: ${oauthError}`))
 				return
 			}
 			const code = url.searchParams.get('code')
 			const returnedClientId = url.searchParams.get('client_id')
 			if (knownClientId && returnedClientId && returnedClientId !== knownClientId) {
+				response.writeHead(400, { 'Content-Type': 'text/plain' })
+				response.end('Sign-in returned a mismatched client ID.')
 				reject(new Error('Sign-in returned a different client ID'))
 				return
 			}
 			const clientId = knownClientId ?? returnedClientId
 			if (!code || !clientId) {
+				response.writeHead(400, { 'Content-Type': 'text/plain' })
+				response.end('Sign-in did not return an authorization code.')
 				reject(new Error('Sign-in did not return a code and client ID'))
 				return
 			}
+			response.writeHead(200, { 'Content-Type': 'text/plain' })
+			response.end('You can close this tab and return to Easel.')
 			resolve({ code, clientId })
 		})
 	})
@@ -165,7 +183,12 @@ function waitForCallback(state: string, knownClientId: string | undefined) {
 	return new Promise<{ result: Promise<AuthorizationResult> }>((resolve, reject) => {
 		callbackServer.once('error', reject)
 		callbackServer.listen(CALLBACK_PORT, '127.0.0.1', () => {
-			resolve({ result: result.finally(() => callbackServer.close()) })
+			resolve({
+				result: result.finally(() => {
+					if (timeoutId) clearTimeout(timeoutId)
+					callbackServer.close()
+				}),
+			})
 		})
 	})
 }
@@ -199,7 +222,9 @@ async function signIn(credentials: Credentials): Promise<Credentials> {
 	// open it on any computer, and when the browser lands on a page that does
 	// not load, send that page's full address to this machine's callback port.
 	console.log(`If no browser opens, open this link:\n${url.toString()}`)
-	execFile('open', [url.toString()], () => {})
+	const openCommand = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'cmd' : 'xdg-open'
+	const openArgs = process.platform === 'win32' ? ['/c', 'start', '', url.toString()] : [url.toString()]
+	execFile(openCommand, openArgs, () => {})
 
 	const { code, clientId } = await callback.result
 	const tokens = await requestTokens({
@@ -250,10 +275,37 @@ async function getAccessToken() {
 	return credentials.access_token
 }
 
+const MAX_REQUEST_BYTES = 10 * 1024 * 1024
+
 async function readJson(request: IncomingMessage) {
 	const chunks: Buffer[] = []
-	for await (const chunk of request) chunks.push(chunk)
+	let totalBytes = 0
+	for await (const chunk of request) {
+		const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+		totalBytes += buf.length
+		if (totalBytes > MAX_REQUEST_BYTES) {
+			throw new Error(`Request body exceeded ${MAX_REQUEST_BYTES} bytes`)
+		}
+		chunks.push(buf)
+	}
 	return JSON.parse(Buffer.concat(chunks).toString('utf8'))
+}
+
+function extractTextContent(content: unknown): string {
+	if (typeof content === 'string') return content
+	if (!Array.isArray(content)) return ''
+	return content
+		.map((part) => {
+			if (typeof part === 'string') return part
+			if (part && typeof part === 'object') {
+				const record = part as { text?: unknown; content?: unknown }
+				if (typeof record.text === 'string') return record.text
+				if (typeof record.content === 'string') return record.content
+			}
+			return ''
+		})
+		.filter(Boolean)
+		.join('\n')
 }
 
 // Adapts a Responses API request to the rules for plan-funded requests.
@@ -261,18 +313,20 @@ function toPlanRequest(body: Record<string, unknown>) {
 	const planRequest = { ...body, store: false, stream: true }
 	for (const field of UNSUPPORTED_FIELDS) delete planRequest[field as keyof typeof planRequest]
 
-	const input = (body.input ?? []) as { role?: string; content?: unknown }[]
-	const systemItems = input.filter((item) => item.role === 'system')
-	const instructions = systemItems.map((item) => item.content as string).join('\n\n')
+	const input = Array.isArray(body.input) ? (body.input as { role?: string; content?: unknown }[]) : []
+	const isSystemRole = (role?: string) => role === 'system' || role === 'developer'
+	const systemTexts = input.filter((item) => isSystemRole(item.role)).map((item) => extractTextContent(item.content))
+	const existingInstructions = typeof body.instructions === 'string' ? body.instructions : ''
+	const instructions = [existingInstructions, ...systemTexts].filter(Boolean).join('\n\n')
 	return {
 		...planRequest,
-		input: input.filter((item) => item.role !== 'system'),
+		input: input.filter((item) => !isSystemRole(item.role)),
 		...(instructions ? { instructions } : {}),
 	}
 }
 
 async function forward(request: IncomingMessage, response: ServerResponse) {
-	const accessToken = await getAccessToken()
+	let accessToken = await getAccessToken()
 	const isResponses = request.method === 'POST' && request.url === '/v1/responses'
 	const isModels = request.method === 'GET' && request.url === '/v1/models'
 	if (!isResponses && !isModels) {
@@ -282,15 +336,36 @@ async function forward(request: IncomingMessage, response: ServerResponse) {
 
 	const abort = new AbortController()
 	response.once('close', () => abort.abort())
-	const upstream = await fetch(`${OPENAI_API}${isModels ? '/models' : '/responses'}`, {
-		method: request.method,
-		signal: abort.signal,
-		headers: {
-			Authorization: `Bearer ${accessToken}`,
-			'Content-Type': 'application/json',
-		},
-		...(isResponses ? { body: JSON.stringify(toPlanRequest(await readJson(request))) } : {}),
-	})
+	const upstreamUrl = `${OPENAI_API}${isModels ? '/models' : '/responses'}`
+	const requestBody = isResponses ? JSON.stringify(toPlanRequest(await readJson(request))) : undefined
+	const requestSignal = AbortSignal.any([abort.signal, AbortSignal.timeout(120_000)])
+	const sendUpstream = (token: string | undefined) =>
+		fetch(upstreamUrl, {
+			method: request.method,
+			signal: requestSignal,
+			headers: {
+				Authorization: `Bearer ${token}`,
+				'Content-Type': 'application/json',
+			},
+			...(requestBody !== undefined ? { body: requestBody } : {}),
+		})
+
+	let upstream = await sendUpstream(accessToken)
+	if (upstream.status === 401 && !abort.signal.aborted) {
+		await upstream.body?.cancel().catch(() => {})
+		try {
+			pendingRefresh ??= refreshTokens().finally(() => {
+				pendingRefresh = undefined
+			})
+			await pendingRefresh
+			accessToken = credentials.access_token
+			upstream = await sendUpstream(accessToken)
+		} catch {
+			response.writeHead(401, { 'Content-Type': 'application/json' })
+			response.end(JSON.stringify({ error: { message: 'ChatGPT authentication failed' } }))
+			return
+		}
+	}
 
 	response.writeHead(upstream.status, {
 		'Content-Type': upstream.headers.get('content-type') ?? 'application/json',

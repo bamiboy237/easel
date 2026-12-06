@@ -5,60 +5,21 @@ import type { SystemPromptCategory } from '../../shared/types/SystemPromptCatego
 
 export function getSystemPromptFlags(actions: AgentAction['_type'][], parts: PromptPart['type'][]) {
 	return {
-		// Communication
 		hasMessage: actions.includes('message'),
-
-		// Planning
 		hasThink: actions.includes('think'),
 		hasReview: actions.includes('review'),
 		hasSetMyView: actions.includes('setMyView'),
 		hasTodoList: actions.includes('update-todo-list') && parts.includes('todoList'),
-		hasAddDetail: actions.includes('add-detail'),
-
-		// Individual shapes
 		hasCreate: actions.includes('create'),
-		hasDelete: actions.includes('delete'),
 		hasUpdate: actions.includes('update'),
-		hasLabel: actions.includes('label'),
 		hasMove: actions.includes('move'),
-
-		// Groups of shapes
-		hasPlace: actions.includes('place'),
-		hasResize: actions.includes('resize'),
-		hasAlign: actions.includes('align'),
-		hasDistribute: actions.includes('distribute'),
-		hasStack: actions.includes('stack'),
-
-		// Drawing
-		hasPen: actions.includes('pen'),
-
-		// Request
-		hasMessagesPart: parts.includes('messages'),
-		hasDataPart: parts.includes('data'),
-		hasContextItemsPart: parts.includes('contextItems'),
-
-		// Viewport
 		hasScreenshotPart: parts.includes('screenshot'),
 		hasUserViewportBoundsPart: parts.includes('userViewportBounds'),
 		hasAgentViewportBoundsPart: parts.includes('agentViewportBounds'),
-
-		// Shapes
 		hasBlurryShapesPart: parts.includes('blurryShapes'),
 		hasPeripheralShapesPart: parts.includes('peripheralShapes'),
 		hasSelectedShapesPart: parts.includes('selectedShapes'),
-
-		// History
 		hasChatHistoryPart: parts.includes('chatHistory'),
-		hasUserActionHistoryPart: parts.includes('userActionHistory'),
-		hasTodoListPart: parts.includes('todoList'),
-
-		// Lints
-		hasCanvasLintsPart: parts.includes('canvasLints'),
-
-		// Metadata
-		hasTimePart: parts.includes('time'),
-
-		// Derived flags for convenience
 		canEdit: actions.some(isEditAction),
 	}
 }
