@@ -46,7 +46,7 @@ flowchart TD
     end
     voice["Realtime voice API<br/>speech, plus the canvas tools"]
     backend["Agent backend<br/>canvas tools, model context, storage"]
-    frontier["Frontier model<br/>Opus 5.5 or Sol"]
+    frontier["Frontier models<br/>Mistral, OpenAI, Anthropic, Google, Meta"]
     manim["Manim<br/>background renders"]
 
     shell --> web
@@ -70,9 +70,11 @@ Built-in tldraw shapes cover notes, text, arrows, frames, highlights, and freeha
 | Shape | Renders with | Parameters both sides can set |
 | --- | --- | --- |
 | `GraphShape` | Mafs or JSXGraph | Function, domain, marked points, sliders |
+| `SceneShape` | Mafs + custom expression/ODE stepper | Parameters, draggable points, time playback |
 | `SimShape` | Three.js with a physics step in code | Simulation type and its parameters, such as launch angle and initial velocity |
 | `EquationShape` | KaTeX | LaTeX source, highlighted terms |
 | `DiagramShape` | D3 | Nodes, edges, layout |
+| `WidgetShape` | Sandboxed iframe (CSP + nonce + loop guard) | Parameters, named state keys |
 | `VideoShape` | HTML video | Source file from a Manim render |
 
 Each custom shape stores its parameters in tldraw shape props, so a change from either side is a normal board update and syncs to everything else that reads the board.
@@ -94,7 +96,7 @@ Each rule is one of two kinds, as in Toolcraft's decision contract:
 
 A **known gap** is a rule the code does not meet yet. The check prints it as a `GAP` line and does not fail on it. Fix the gap, then make the check enforce it. The gaps listed here up to November 2026 (the clipped thumb, the reduced-motion thumb in Chromium, the hover film on play and loop, the blue loop, and previews that ran during pan and zoom) are closed and enforced as hard rules. The one left is the scene drag handles, below.
 
-The check needs a running dev server: `npm run check:controls -- http://127.0.0.1:5192`, or set `EASEL_URL`. It adds a graph, a scene, and an animation to the reference board, which is never saved, and measures them in Chromium. For the progress bar it runs a stand-in animation job and widget job through the app's job records, with no model calls.
+The check needs a running dev server: `npm run check:controls -- http://127.0.0.1:5192`, or set `EASEL_URL`. Also run `npm test` for headless unit and sandbox checks, and `npm run check:e2e -- http://127.0.0.1:5173` for live multi-board browser verification. It adds a graph, a scene, and an animation to the reference board, which is never saved, and measures them in Chromium. For the progress bar it runs a stand-in animation job and widget job through the app's job records, with no model calls.
 
 ### Sliders
 
@@ -224,7 +226,7 @@ The agent's tools are commands:
 
 **Model context.** Each call includes the shapes in and near the current view as JSON (type, props, position, frame), the selected objects, relevant annotation threads, the changes since the last call, and screenshots targeted at regions with freehand strokes or sketches. The JSON covers everything placed on the board and every parameter value.
 
-**Models.** The backend is provider-agnostic: one interface over Claude Opus 5.5, GPT-6.1 Sol, and Gemini 4 Argon, so the same session can be compared across models. A frontier model writes maps and new visualization code.
+**Models.** The backend is provider-agnostic via `/config` auto-detection across Mistral (`deepseek-v4-1-flash`, `mistral-large-4`, `zai-glm-5-4`), OpenAI, Anthropic, Google, and Meta, so the same session shares prefix caching and streaming across providers. A reasoning writer builds custom widgets and Manim animations.
 
 ## Visualization
 
