@@ -1,8 +1,15 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import type { Editor } from 'tldraw'
+import { getAiCursor } from '../client/agent/aiCursor.ts'
 import { AgentModelNameManager } from '../client/agent/managers/AgentModelNameManager.ts'
 import { shouldPreserveAddedBinding } from '../client/agent/managers/BoardCommandManager.ts'
 import type { TldrawAgent } from '../client/agent/TldrawAgent.ts'
+import { AgentHelpers } from '../client/AgentHelpers.ts'
+import { ChatHistoryPartUtil } from '../client/parts/ChatHistoryPartUtil.ts'
+import { ContextItemsPartUtil } from '../client/parts/ContextItemsPartUtil.ts'
+import { RealtimeTransport, TransportHandlers } from '../client/voice/transport.ts'
+import { VoiceManager } from '../client/voice/VoiceManager.ts'
 import { typesetText } from '../shared/format/typesetText.ts'
 import {
 	DEFAULT_MODEL_NAME,
@@ -13,6 +20,10 @@ import {
 } from '../shared/models.ts'
 import { buildResponseSchema, stripSchemaAnnotations } from '../shared/schema/buildResponseSchema.ts'
 import { parseAgentAction } from '../shared/schema/parseAgentAction.ts'
+import type { AgentRequest } from '../shared/types/AgentRequest.ts'
+import type { ChatHistoryItem } from '../shared/types/ChatHistoryItem.ts'
+import type { ContextItem } from '../shared/types/ContextItem.ts'
+import type { SimpleShapeId } from '../shared/types/ids-schema.ts'
 import { getConfiguredProviders, getMissingApiKeyError } from '../worker/do/AgentService.ts'
 import type { Environment } from '../worker/environment.ts'
 
@@ -333,4 +344,313 @@ test('stripSchemaAnnotations and buildResponseSchema preserve property names whi
 		assert.ok('title' in variant.properties, `${actionWithTitle} should keep title property`)
 	}
 })
+
+test('ChatHistoryPartUtil transforms historical context items into origin-relative model coordinates without mutating chat history', async () => {
+	const originalContextItems: ContextItem[] = [
+		{
+			type: 'shape',
+			source: 'user',
+			shape: {
+				_type: 'rectangle',
+				color: 'black',
+				fill: 'solid',
+				note: 'box',
+				shapeId: 'geo1' as SimpleShapeId,
+				x: 510.4,
+				y: -240.6,
+				w: 120.4,
+				h: 80.6,
+			},
+		},
+		{
+			type: 'shapes',
+			source: 'agent',
+			shapes: [
+				{
+					_type: 'arrow',
+					color: 'blue',
+					fromId: null,
+					toId: null,
+					note: 'link',
+					shapeId: 'arr1' as SimpleShapeId,
+					x1: 600.2,
+					y1: -200.7,
+					x2: 700.8,
+					y2: -100.3,
+				},
+				{
+					_type: 'text',
+					anchor: 'top-left',
+					color: 'black',
+					maxWidth: null,
+					note: 'label',
+					shapeId: 'txt1' as SimpleShapeId,
+					text: 'Node',
+					x: 525.7,
+					y: -225.2,
+				},
+			],
+		},
+		{
+			type: 'area',
+			source: 'user',
+			bounds: { x: 505.4, y: -245.6, w: 200.4, h: 150.7 },
+		},
+		{
+			type: 'point',
+			source: 'user',
+			point: { x: 549.6, y: -150.4 },
+		},
+	]
+
+	const history: ChatHistoryItem[] = [
+		{
+			type: 'prompt',
+			promptSource: 'user',
+			agentFacingMessage: 'Refine this region',
+			userFacingMessage: 'UI-only message',
+			contextItems: structuredClone(originalContextItems),
+			selectedShapes: [
+				{
+					_type: 'note',
+					color: 'yellow',
+					note: 'ui-selection',
+					shapeId: 'note1' as SimpleShapeId,
+					x: 500,
+					y: -250,
+				},
+			],
+		},
+		{
+			type: 'action',
+			action: {
+				_type: 'message',
+				text: 'Working on it.',
+				complete: true,
+				time: 0,
+			},
+			diff: {
+				added: { dummy: {} as never },
+				updated: {},
+				removed: {},
+			},
+			acceptance: 'accepted',
+		},
+		{
+			type: 'continuation',
+			data: [],
+		},
+	]
+
+	const fakeAgent = {
+		editor: {} as Editor,
+		chatOrigin: { getOrigin: () => ({ x: 500, y: -250 }) },
+		chat: { getHistory: () => history },
+	} as unknown as TldrawAgent
+
+	const request: AgentRequest = {
+		agentMessages: ['Follow up'],
+		userMessages: ['Follow up'],
+		bounds: { x: 500, y: -250, w: 400, h: 300 },
+		data: [],
+		source: 'user',
+		contextItems: structuredClone(originalContextItems),
+	}
+
+	const historyPart = await new ChatHistoryPartUtil(fakeAgent).getPart(request, new AgentHelpers(fakeAgent))
+	const contextPart = new ContextItemsPartUtil(fakeAgent).getPart(
+		{ ...request, contextItems: structuredClone(originalContextItems) },
+		new AgentHelpers(fakeAgent)
+	)
+
+	assert.equal(historyPart.type, 'chatHistory')
+	// Empty continuation is dropped; prompt + action remain.
+	assert.equal(historyPart.history.length, 2)
+	const promptPart = historyPart.history[0]
+	assert.equal(promptPart.type, 'prompt')
+	if (promptPart.type !== 'prompt') throw new Error('Expected prompt history item')
+
+	assert.equal(promptPart.userFacingMessage, null)
+	assert.deepEqual(promptPart.selectedShapes, [])
+	assert.deepEqual(promptPart.contextItems, contextPart.items)
+	assert.deepEqual(promptPart.contextItems[0], {
+		type: 'shape',
+		source: 'user',
+		shape: {
+			_type: 'rectangle',
+			color: 'black',
+			fill: 'solid',
+			note: 'box',
+			shapeId: 'geo1',
+			x: 10,
+			y: 9,
+			w: 120,
+			h: 81,
+		},
+	})
+	assert.deepEqual(promptPart.contextItems[2], {
+		type: 'area',
+		source: 'user',
+		bounds: { x: 5, y: 4, w: 200, h: 151 },
+	})
+	assert.deepEqual(promptPart.contextItems[3], {
+		type: 'point',
+		source: 'user',
+		point: { x: 50, y: 100 },
+	})
+
+	const actionPart = historyPart.history[1]
+	assert.equal(actionPart.type, 'action')
+	if (actionPart.type !== 'action') throw new Error('Expected action history item')
+	assert.deepEqual(actionPart.diff, { added: {}, updated: {}, removed: {} })
+
+	// Original chat history stays untouched in page coordinates for UI tags.
+	assert.equal(history[0].type, 'prompt')
+	if (history[0].type !== 'prompt') throw new Error('Expected prompt item')
+	assert.deepEqual(history[0].contextItems, originalContextItems)
+})
+
+test('VoiceManager.start exposes microphone errors instead of turning into off when failed transport close fires onClose', async () => {
+	const originalFetch = globalThis.fetch
+	globalThis.fetch = (async () =>
+		new Response(JSON.stringify({ key: 'test-ephemeral-key' }), {
+			status: 200,
+			headers: { 'Content-Type': 'application/json' },
+		})) as typeof fetch
+
+	const makeMockTransport = (
+		kind: 'webrtc' | 'websocket',
+		handlers: TransportHandlers,
+		connectImpl: () => Promise<void>
+	) => {
+		let closed = false
+		const state = { closeCount: 0 }
+		const transport: RealtimeTransport = {
+			kind,
+			connect: connectImpl,
+			send() {},
+			setMicOpen() {},
+			stopPlayback: () => ({ itemId: null, playedMs: 0 }),
+			discardResponse() {},
+			itemStartedAt: () => null,
+			isPlaying: () => false,
+			close() {
+				if (closed) return
+				closed = true
+				state.closeCount++
+				handlers.onClose()
+			},
+		}
+		return { transport, state }
+	}
+
+	const editorsToClean: Editor[] = []
+	try {
+		// Sub-case A: NotAllowedError synchronously triggers onClose during cleanup
+		{
+			const editor = { on() {}, off() {} } as unknown as Editor
+			editorsToClean.push(editor)
+			let attempts = 0
+			let closeState = { closeCount: 0 }
+			const voice = new VoiceManager({ editor } as unknown as TldrawAgent, {
+				createTransport: (kind, handlers) => {
+					attempts++
+					const mock = makeMockTransport(kind, handlers, async () => {
+						throw new DOMException('Permission denied', 'NotAllowedError')
+					})
+					closeState = mock.state
+					return mock.transport
+				},
+			})
+
+			try {
+				await voice.start('push')
+				assert.equal(attempts, 1)
+				assert.equal(closeState.closeCount, 1)
+				assert.equal(voice.isOn(), false)
+				assert.equal(voice.$status.get(), 'error')
+				assert.equal(voice.$error.get(), 'Microphone blocked')
+			} finally {
+				voice.dispose()
+			}
+		}
+
+		// Sub-case B: NotFoundError exposes 'No microphone found'
+		{
+			const editor = { on() {}, off() {} } as unknown as Editor
+			editorsToClean.push(editor)
+			let attempts = 0
+			let closeState = { closeCount: 0 }
+			const voice = new VoiceManager({ editor } as unknown as TldrawAgent, {
+				createTransport: (kind, handlers) => {
+					attempts++
+					const mock = makeMockTransport(kind, handlers, async () => {
+						throw new DOMException('No audio input device', 'NotFoundError')
+					})
+					closeState = mock.state
+					return mock.transport
+				},
+			})
+
+			try {
+				await voice.start('handsfree')
+				assert.equal(attempts, 1)
+				assert.equal(closeState.closeCount, 1)
+				assert.equal(voice.isOn(), false)
+				assert.equal(voice.$status.get(), 'error')
+				assert.equal(voice.$error.get(), 'No microphone found')
+			} finally {
+				voice.dispose()
+			}
+		}
+
+		// Sub-case C: Explicit user stop() mid-connect still resolves to 'off' with null error
+		{
+			const editor = { on() {}, off() {} } as unknown as Editor
+			editorsToClean.push(editor)
+			let rejectConnect!: (error: unknown) => void
+			let signalEntered!: () => void
+			const enteredConnect = new Promise<void>((resolve) => {
+				signalEntered = resolve
+			})
+			let closeState = { closeCount: 0 }
+			const voice = new VoiceManager({ editor } as unknown as TldrawAgent, {
+				createTransport: (kind, handlers) => {
+					const mock = makeMockTransport(
+						kind,
+						handlers,
+						() =>
+							new Promise<void>((_resolve, reject) => {
+								rejectConnect = reject
+								signalEntered()
+							})
+					)
+					closeState = mock.state
+					return mock.transport
+				},
+			})
+
+			try {
+				const startPromise = voice.start('push')
+				await enteredConnect
+				voice.stop()
+				assert.equal(closeState.closeCount, 1)
+				rejectConnect(new DOMException('Permission denied', 'NotAllowedError'))
+				await startPromise
+				assert.equal(voice.isOn(), false)
+				assert.equal(voice.$status.get(), 'off')
+				assert.equal(voice.$error.get(), null)
+			} finally {
+				voice.dispose()
+			}
+		}
+	} finally {
+		for (const editor of editorsToClean) {
+			getAiCursor(editor).hideAfter(0)
+		}
+		await new Promise((resolve) => setTimeout(resolve, 10))
+		globalThis.fetch = originalFetch
+	}
+})
+
 

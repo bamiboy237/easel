@@ -9,9 +9,10 @@ export const ChatHistoryPartUtil = registerPromptPartUtil(
 	class ChatHistoryPartUtil extends PromptPartUtil<ChatHistoryPart> {
 		static override type = 'chatHistory' as const
 
-		override async getPart(_request: AgentRequest, _helpers: AgentHelpers) {
+		override async getPart(_request: AgentRequest, helpers: AgentHelpers) {
 			// Strip UI-only fields (diff, selectedShapes, command/revert metadata, userFacingMessage)
-			// and keep historical context items unchanged so camera pans do not invalidate the KV cache prefix.
+			// and transform historical context items into the conversation's fixed origin-relative
+			// model coordinate space so camera pans do not shift values or invalidate the KV cache prefix.
 			const history: ChatHistoryItem[] = []
 			for (const item of this.agent.chat.getHistory()) {
 				switch (item.type) {
@@ -21,7 +22,10 @@ export const ChatHistoryPartUtil = registerPromptPartUtil(
 							promptSource: item.promptSource,
 							agentFacingMessage: item.agentFacingMessage,
 							userFacingMessage: null,
-							contextItems: structuredClone(item.contextItems),
+							contextItems: structuredClone(item.contextItems).map((contextItem) => {
+								const offsetContextItem = helpers.applyOffsetToContextItem(contextItem)
+								return helpers.roundContextItem(offsetContextItem)
+							}),
 							selectedShapes: [],
 						})
 						break

@@ -123,7 +123,11 @@ export class VoiceManager {
 
 	constructor(
 		private agent: TldrawAgent,
-		private options: { boardId?: string; persist?: boolean } = {}
+		private options: {
+			boardId?: string
+			persist?: boolean
+			createTransport?: (kind: 'webrtc' | 'websocket', handlers: TransportHandlers) => RealtimeTransport
+		} = {}
 	) {
 		managers.set(agent.editor, this)
 		this.$cursor = getAiCursor(agent.editor).$cursor
@@ -165,12 +169,16 @@ export class VoiceManager {
 				try {
 					const key = await this.mintKey(mode)
 					if (this.startAborted) break
-					transport = kind === 'webrtc' ? new WebRtcTransport(handlers) : new WebSocketTransport(handlers)
+					transport = this.options.createTransport
+						? this.options.createTransport(kind, handlers)
+						: kind === 'webrtc'
+							? new WebRtcTransport(handlers)
+							: new WebSocketTransport(handlers)
 					this.transport = transport
 					await transport.connect(key)
 					if (this.startAborted) {
-						transport.close()
 						if (this.transport === transport) this.transport = null
+						transport.close()
 						break
 					}
 					this.metrics.sessions.push({ startedAt: performance.now(), endedAt: null, transport: kind })
@@ -180,8 +188,8 @@ export class VoiceManager {
 					reason = voiceFailureReason(error) ?? reason
 					// No key, a refused key, or a blocked microphone fails the other route too.
 					if (error instanceof VoiceSetupError || isMicrophoneError(error)) {
-						transport?.close()
 						this.transport = null
+						transport?.close()
 						break
 					}
 					// On a network without WebRTC, later conversations in this tab go straight to the WebSocket.
