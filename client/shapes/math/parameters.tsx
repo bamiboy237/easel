@@ -8,14 +8,19 @@ const GREEK: Record<string, string> = {
 	beta: 'β',
 	gamma: 'γ',
 	delta: 'δ',
+	epsilon: 'ε',
+	zeta: 'ζ',
+	eta: 'η',
 	theta: 'θ',
 	lambda: 'λ',
 	mu: 'μ',
+	xi: 'ξ',
 	omega: 'ω',
 	phi: 'φ',
 	rho: 'ρ',
 	sigma: 'σ',
 	tau: 'τ',
+	psi: 'ψ',
 }
 const SUBSCRIPT = '₀₁₂₃₄₅₆₇₈₉'
 

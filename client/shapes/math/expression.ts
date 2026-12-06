@@ -117,6 +117,102 @@ export function expressionNames(source: string): string[] {
 	return [...names]
 }
 
+const GREEK_ASCII: Record<string, string> = {
+	α: 'alpha',
+	β: 'beta',
+	γ: 'gamma',
+	δ: 'delta',
+	ε: 'epsilon',
+	ζ: 'zeta',
+	η: 'eta',
+	θ: 'theta',
+	ι: 'iota',
+	κ: 'kappa',
+	λ: 'lambda',
+	μ: 'mu',
+	ν: 'nu',
+	ξ: 'xi',
+	ο: 'omicron',
+	π: 'pi',
+	ρ: 'rho',
+	σ: 'sigma',
+	ς: 'sigma',
+	τ: 'tau',
+	υ: 'upsilon',
+	φ: 'phi',
+	χ: 'chi',
+	ψ: 'psi',
+	ω: 'omega',
+}
+
+function rewriteIdentifierToX(source: string, target: string): string {
+	let out = ''
+	let i = 0
+	while (i < source.length) {
+		const char = source[i]
+		if (/\s/.test(char)) {
+			out += char
+			i++
+			continue
+		}
+		const number = /^(\d+\.?\d*|\.\d+)(e[+-]?\d+)?/i.exec(source.slice(i))
+		if (number) {
+			out += number[0]
+			i += number[0].length
+			continue
+		}
+		const name = /^[a-zA-Z_][a-zA-Z_0-9]*/.exec(source.slice(i))
+		if (name) {
+			const ident = name[0]
+			const after = i + ident.length
+			const isCall = /^\s*\(/.test(source.slice(after))
+			out += ident === target && !isCall ? 'x' : ident
+			i = after
+			continue
+		}
+		out += char
+		i++
+	}
+	return out
+}
+
+export function normalizeGraphFunctionExpression(
+	raw: string,
+	paramNames: readonly string[],
+	xLabel?: string
+): string {
+	let cleaned = raw.trim()
+	const lhsMatch = /^[a-zA-Z_][a-zA-Z_0-9]*\s*(?:\(\s*([a-zA-Z_][a-zA-Z_0-9]*)\s*\))?\s*=(?!=)\s*/.exec(cleaned)
+	let lhsArg: string | undefined
+	if (lhsMatch) {
+		lhsArg = lhsMatch[1]
+		cleaned = cleaned.slice(lhsMatch[0].length)
+	}
+	cleaned = cleaned
+		.replace(/[\u2212\u2013\u2014]/g, '-')
+		.replace(/[×·∙]/g, '*')
+		.replace(/÷/g, '/')
+		.replace(/²/g, '^2')
+		.replace(/³/g, '^3')
+		.replace(/[\u03b1-\u03c9]/g, (ch) => GREEK_ASCII[ch] ?? ch)
+
+	let names: string[]
+	try {
+		names = expressionNames(cleaned)
+	} catch {
+		return cleaned
+	}
+	if (names.includes('x')) return cleaned
+
+	const paramSet = new Set(paramNames)
+	const unknown = names.filter((n) => !paramSet.has(n))
+	const labelArg = xLabel ? /^([a-zA-Z_][a-zA-Z_0-9]*)\b/.exec(xLabel.trim())?.[1] : undefined
+	if (unknown.length === 1 && (unknown[0] === lhsArg || unknown[0] === labelArg || unknown[0] === 't')) {
+		return rewriteIdentifierToX(cleaned, unknown[0])
+	}
+	return cleaned
+}
+
 /** Two numbers equal up to rounding, so `0.1 + 0.2 == 0.3` holds. */
 function nearlyEqual(a: number, b: number) {
 	return Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b))

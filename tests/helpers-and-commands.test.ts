@@ -56,7 +56,96 @@ test('parseAgentAction validates schema-compliant actions and rejects invalid pa
 	assert.equal(msg._type, 'message')
 	assert.equal((msg as { text: string }).text, 'Working through step 1.')
 
+	const thinkAlias = parseAgentAction({ _type: 'think', thought: 'planning layout' }, 'working')
+	assert.equal(thinkAlias._type, 'think')
+	assert.equal((thinkAlias as { text: string }).text, 'planning layout')
+
+	const thinkEmpty = parseAgentAction({ _type: 'think' }, 'working')
+	assert.equal(thinkEmpty._type, 'think')
+	assert.equal((thinkEmpty as { text: string }).text, '')
+
+	const textCreate = parseAgentAction(
+		{ _type: 'create', shape: { _type: 'text', shapeId: 't1', text: 'Title', x: 10, y: 20 } },
+		'working'
+	)
+	assert.equal(textCreate._type, 'create')
+	assert.equal((textCreate as { intent: string }).intent, '')
+	assert.equal((textCreate as { shape: { color: string; anchor: string; note: string; maxWidth: null } }).shape.color, 'black')
+	assert.equal((textCreate as { shape: { anchor: string } }).shape.anchor, 'top-left')
+	assert.equal((textCreate as { shape: { maxWidth: null } }).shape.maxWidth, null)
+
+	const boxUpdate = parseAgentAction(
+		{ _type: 'update', update: { _type: 'rectangle', shapeId: 'b1', x: 0, y: 0, w: 100, h: 60 } },
+		'working'
+	)
+	assert.equal((boxUpdate as { update: { fill: string; color: string; note: string } }).update.fill, 'none')
+	assert.equal((boxUpdate as { update: { color: string } }).update.color, 'black')
+
+	const wrappedGraph = parseAgentAction(
+		{
+			_type: 'create',
+			intent: 'plot oscillation',
+			shape: {
+				_type: 'graph',
+				shapeId: 'g1',
+				x: 0,
+				y: 0,
+				w: 560,
+				h: 360,
+				functions: [{ expression: 'exp(-zeta*wn*t)*cos(wn*t)', label: 'displacement' }],
+				xMin: 0,
+				xMax: 10,
+				yMin: -1,
+				yMax: 1,
+				points: [{ x: 0, y: 1 }],
+			},
+		},
+		'working'
+	)
+	assert.equal(wrappedGraph._type, 'graph')
+	const g = wrappedGraph as {
+		intent: string
+		width: number
+		height: number
+		functions: string[]
+		labels?: string[]
+		parameters: unknown[]
+		points?: { label: string }[]
+	}
+	assert.equal(g.intent, 'plot oscillation')
+	assert.equal(g.width, 560)
+	assert.equal(g.height, 360)
+	assert.deepEqual(g.functions, ['exp(-zeta*wn*t)*cos(wn*t)'])
+	assert.deepEqual(g.labels, ['displacement'])
+	assert.deepEqual(g.parameters, [])
+	assert.equal(g.points?.[0].label, '')
+
+	const diagramDefaultEdge = parseAgentAction(
+		{
+			_type: 'diagram',
+			diagramId: 'd1',
+			x: 0,
+			y: 0,
+			layout: 'flow',
+			nodes: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }],
+			edges: [{ from: 'a', to: 'b' }],
+		},
+		'working'
+	)
+	assert.equal((diagramDefaultEdge as { edges: { label: string }[] }).edges[0].label, '')
+
+	const eqDefaultSize = parseAgentAction(
+		{ _type: 'equation', shapeId: 'e1', latex: 'F = ma', x: 10, y: 20 },
+		'working'
+	)
+	assert.equal((eqDefaultSize as { size: number }).size, 24)
+
 	assert.throws(() => parseAgentAction({}, 'working'), /no action type/)
 	assert.throws(() => parseAgentAction({ _type: 'made_up_action' }, 'working'), /Unknown agent instruction/)
 	assert.throws(() => parseAgentAction({ _type: 'message', text: 123 }, 'working'), /Invalid message instruction/)
+	assert.throws(
+		() => parseAgentAction({ _type: 'update', update: { _type: 'rectangle', shapeId: 'b1', x: 'bad', y: 0, w: 100, h: 60 } }, 'working'),
+		/Invalid update instruction/
+	)
 })
+

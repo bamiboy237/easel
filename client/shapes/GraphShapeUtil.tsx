@@ -3,7 +3,7 @@ import { isRestoringRecords } from '../agent/restoring'
 import 'mafs/core.css'
 import { useMemo } from 'react'
 import { Geometry2d, HTMLContainer, Rectangle2d, RecordProps, ShapeUtil, T, TLShape } from 'tldraw'
-import { compileExpression, CompiledExpression } from './math/expression'
+import { compileExpression, CompiledExpression, expressionNames } from './math/expression'
 import { describeParameters, ParameterSliders, parameterScope, ShapeParameter, shapeParameterValidator } from './math/parameters'
 
 export const GRAPH_TYPE = 'graph'
@@ -92,30 +92,66 @@ function niceEnd(value: number, up: boolean) {
 export function checkGraph(props: GraphShapeProps): { key: string; text: string }[] {
 	const { xMin, xMax, yMin, yMax, parameters } = props
 	if (!(xMax > xMin) || !(yMax > yMin)) return []
-	const fns = props.functions.map((f) => {
+	if (props.functions.length === 0) {
+		return [
+			{
+				key: 'graph:no-functions',
+				text: 'the graph has no valid curves to plot; provide expressions of x and its parameter names',
+			},
+		]
+	}
+	const known = new Set(['x', ...parameters.map((p) => p.name)])
+	const fns: CompiledExpression[] = []
+	for (const f of props.functions) {
+		let fn: CompiledExpression
 		try {
-			return compileExpression(f.expression)
-		} catch {
-			return null
+			fn = compileExpression(f.expression)
+		} catch (error) {
+			return [
+				{
+					key: 'graph:bad-expression',
+					text: `could not parse curve "${f.expression}": ${error instanceof Error ? error.message : String(error)}`,
+				},
+			]
 		}
-	})
-	if (!fns.some(Boolean)) return []
+		const missing = expressionNames(f.expression).filter((name) => !known.has(name))
+		if (missing.length > 0) {
+			const available = ['x', ...parameters.map((p) => p.name)].join(', ')
+			return [
+				{
+					key: 'graph:unknown-var',
+					text: `curve "${f.expression}" uses undefined variable(s) ${missing.join(', ')} (available: ${available})`,
+				},
+			]
+		}
+		fns.push(fn)
+	}
 	// The curves as they are, and with each slider at its ends: the range must hold them all.
 	const base = parameterScope(parameters)
 	const scopes = [base, ...parameters.flatMap((p) => [{ ...base, [p.name]: p.min }, { ...base, [p.name]: p.max }])]
 	let lo = Infinity
 	let hi = -Infinity
-	for (const scope of scopes) {
+	let baseFiniteCount = 0
+	for (let sIdx = 0; sIdx < scopes.length; sIdx++) {
+		const scope = scopes[sIdx]
 		for (const fn of fns) {
-			if (!fn) continue
 			for (let i = 0; i <= 120; i++) {
 				const x = xMin + ((xMax - xMin) * i) / 120
 				const y = fn({ ...scope, x })
 				if (!Number.isFinite(y)) continue
+				if (sIdx === 0) baseFiniteCount++
 				lo = Math.min(lo, y)
 				hi = Math.max(hi, y)
 			}
 		}
+	}
+	if (baseFiniteCount === 0) {
+		return [
+			{
+				key: 'graph:empty-plot',
+				text: 'none of the curves produced finite values across this x range at the starting parameter values (check domain limits such as sqrt of a negative number or x range)',
+			},
+		]
 	}
 	if (!Number.isFinite(lo) || !Number.isFinite(hi)) return []
 	// Marked points must stay in view too.
@@ -254,16 +290,22 @@ function Graph({ shape }: { shape: GraphShape }) {
 	const plotHeight = Math.max(40, h - parametersHeight(parameters))
 	const yMin = viewYMin(shape.props.yMin, yMax, plotHeight)
 	const points = (shape.props.points ?? []).filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y))
+	const knownVars = useMemo(() => new Set(['x', ...parameters.map((p) => p.name)]), [parameters])
 	const compiled = useMemo(
 		() =>
 			functions.map((f) => {
 				try {
-					return { fn: compileExpression(f.expression), error: null as string | null }
+					const fn = compileExpression(f.expression)
+					const missing = expressionNames(f.expression).filter((name) => !knownVars.has(name))
+					if (missing.length > 0) {
+						return { fn: null as CompiledExpression | null, error: `Unknown variable: ${missing.join(', ')}` }
+					}
+					return { fn, error: null as string | null }
 				} catch (error) {
 					return { fn: null as CompiledExpression | null, error: error instanceof Error ? error.message : String(error) }
 				}
 			}),
-		[functions]
+		[functions, knownVars]
 	)
 	const scope = parameterScope(parameters)
 	const xStep = gridStep(xMax - xMin, w, Math.max(Math.abs(xMin), Math.abs(xMax)))

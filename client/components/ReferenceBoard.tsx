@@ -1,8 +1,13 @@
 import { useEffect } from 'react'
 import { loadSnapshot, TLEditorSnapshot, useEditor } from 'tldraw'
 
+const rawBoard = new URLSearchParams(window.location.search).get('board')?.trim() ?? ''
+
 /** True when the page was opened with `?board=reference`. */
-export const isReferenceBoard = new URLSearchParams(window.location.search).get('board') === 'reference'
+export const isReferenceBoard = rawBoard === 'reference'
+
+/** Isolated board namespace when opened with `?board=<slug>` (defaults to `'default'`). */
+export const boardId = !isReferenceBoard && /^[a-zA-Z0-9_-]{1,64}$/.test(rawBoard) ? rawBoard : 'default'
 
 /**
  * Loads the saved Phase 1 reference board, a fixed board used to judge visual changes.

@@ -1,6 +1,6 @@
 import { createContext, memo, ReactNode, useCallback, useContext, useEffect, useState } from 'react'
 import { useEditor, useToasts, useValue } from 'tldraw'
-import { isReferenceBoard } from '../components/ReferenceBoard'
+import { boardId, isReferenceBoard } from '../components/ReferenceBoard'
 import type { ServerModelConfig } from './managers/AgentModelNameManager'
 import { TldrawAgent } from './TldrawAgent'
 import { TldrawAgentApp } from './TldrawAgentApp'
@@ -89,7 +89,7 @@ export const TldrawAgentAppProvider = memo(function TldrawAgentAppProvider({
 
 	// Create the TldrawAgentApp instance
 	useEffect(() => {
-		const instance = new TldrawAgentApp(editor, { onError: handleError, persistBoard: !isReferenceBoard })
+		const instance = new TldrawAgentApp(editor, { onError: handleError, persistBoard: !isReferenceBoard, boardId })
 		instance.board?.load().catch((error) => handleError(error))
 
 		// Load persisted state first (this will create agents from persisted data)

@@ -16,7 +16,8 @@
 		"test": "node --test-force-exit --import ./tests/register.mjs --test tests/*.test.ts",
 		"chatgpt": "node chatgpt/helper.ts",
 		"render": "node render/server.ts",
-		"check:controls": "node scripts/check-controls.mjs"
+		"check:controls": "node scripts/check-controls.mjs",
+		"check:e2e": "node scripts/check-e2e.mjs"
 	},
 	"dependencies": {
 		"@ai-sdk/anthropic": "^2.0.80",

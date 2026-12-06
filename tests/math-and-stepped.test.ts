@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { compileExpression, expressionNames } from '../client/shapes/math/expression.ts'
+import { compileExpression, expressionNames, normalizeGraphFunctionExpression } from '../client/shapes/math/expression.ts'
 import { sampleStroke, Vec } from '../client/shapes/scene/labels.ts'
 import { stateAt, SteppedSystem } from '../client/shapes/scene/stepped.ts'
 
@@ -97,3 +97,27 @@ test('sampleStroke adaptively downsamples dense polylines and ignores non-finite
 		assert.ok(Number.isFinite(x) && Number.isFinite(y))
 	}
 })
+
+test('normalizeGraphFunctionExpression normalizes LHS, Unicode math, and independent variables cleanly', () => {
+	assert.equal(
+		normalizeGraphFunctionExpression('x(t) = exp(−ζ·ω*t)·cos(ω*sqrt(1 - ζ²)*t)', ['zeta', 'omega']),
+		'exp(-zeta*omega*x)*cos(omega*sqrt(1 - zeta^2)*x)'
+	)
+	assert.equal(
+		normalizeGraphFunctionExpression('y = 2t + 1', [], 't (s)'),
+		'2x + 1'
+	)
+	assert.equal(
+		normalizeGraphFunctionExpression('tan(t) + 1e-3', [], 't (s)'),
+		'tan(x) + 1e-3'
+	)
+	assert.equal(
+		normalizeGraphFunctionExpression('x == 1', []),
+		'x == 1'
+	)
+	assert.equal(
+		normalizeGraphFunctionExpression('exp(-z*x)', ['a']),
+		'exp(-z*x)'
+	)
+})
+

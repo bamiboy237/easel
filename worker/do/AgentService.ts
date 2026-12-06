@@ -4,7 +4,7 @@ import {
 	GoogleGenerativeAIProvider,
 	GoogleGenerativeAIProviderOptions,
 } from '@ai-sdk/google'
-import { createMistral, MistralLanguageModelOptions, MistralProvider } from '@ai-sdk/mistral'
+import { createMistral, MistralProvider } from '@ai-sdk/mistral'
 import { createOpenAI, OpenAIProvider, OpenAIResponsesProviderOptions } from '@ai-sdk/openai'
 import { ImagePart, jsonSchema, LanguageModel, ModelMessage, Output, streamText, TextPart } from 'ai'
 import {
@@ -50,6 +50,7 @@ const ANIMATION_WRITER_EFFORT: OpenAIReasoningEffort = 'medium'
 const ANIMATION_REVIEW_EFFORT: OpenAIReasoningEffort = 'low'
 
 const EFFORT_HEADER = 'x-easel-reasoning-effort'
+const JSON_MODE_HEADER = 'x-easel-json-mode'
 
 /** What the board sends to have a widget written. */
 export interface WidgetRequest {
@@ -114,25 +115,30 @@ export function getMissingApiKeyError(modelName: AgentModelName, env: Environmen
 	}
 }
 
-function toMistralReasoningEffort(effort: string | null): 'low' | 'medium' | 'high' | undefined {
+function toMistralReasoningEffort(effort: string | null, modelId?: string): 'low' | 'medium' | 'high' | undefined {
 	if (!effort || effort === 'none') return undefined
 	if (effort === 'minimal' || effort === 'low') return 'low'
 	if (effort === 'high' || effort === 'xhigh' || effort === 'max') return 'high'
-	if (effort === 'medium') return 'medium'
+	if (modelId && /^(?:deepseek|zai-glm|glm)/i.test(modelId)) return 'high'
 	return 'medium'
 }
 
 function createMistralFetch(): typeof fetch {
 	return async (input, init) => {
 		const headers = new Headers(init?.headers)
-		const effort = toMistralReasoningEffort(headers.get(EFFORT_HEADER))
+		const rawEffort = headers.get(EFFORT_HEADER)
+		const wantJson = headers.get(JSON_MODE_HEADER) === '1'
 		headers.delete(EFFORT_HEADER)
+		headers.delete(JSON_MODE_HEADER)
 
 		let body = init?.body
 		if (typeof body === 'string') {
 			try {
 				const parsed = JSON.parse(body) as Record<string, unknown>
+				const modelId = typeof parsed.model === 'string' ? parsed.model : undefined
+				const effort = toMistralReasoningEffort(rawEffort, modelId)
 				if (effort) parsed.reasoning_effort = effort
+				if (wantJson) parsed.response_format = { type: 'json_object' }
 				if (parsed.stream === true && !parsed.stream_options) {
 					parsed.stream_options = { include_usage: true }
 				}
@@ -383,7 +389,7 @@ export class AgentService {
 
 		const { provider } = model
 		const modelDefinition = getAgentModelDefinition(modelName)
-		const usesNativeJsonSchema = ['meta', 'openai', 'chatgpt', 'mistral'].includes(modelDefinition.provider)
+		const usesNativeJsonSchema = ['meta', 'openai', 'chatgpt'].includes(modelDefinition.provider)
 		const corePrompt = buildSystemPrompt(prompt)
 		const loadedToolsPrompt = buildLoadedToolsPrompt(prompt)
 		const systemPrompt = corePrompt + loadedToolsPrompt
@@ -425,7 +431,11 @@ export class AgentService {
 
 		const requestedEffort = (prompt.modelName as ModelNamePart | undefined)?.reasoningEffort
 		const resolvedEffort = resolveEffortLabel(modelDefinition, requestedEffort)
-		const headers = getExtraHeaders(modelDefinition, requestedEffort)
+		const baseHeaders = getExtraHeaders(modelDefinition, requestedEffort)
+		const headers =
+			modelDefinition.provider === 'mistral'
+				? { ...baseHeaders, [JSON_MODE_HEADER]: '1' }
+				: baseHeaders
 		const activeActions = prompt.mode.actionTypes.filter((type) => type !== 'unknown')
 
 		const { fullStream } = streamText({
@@ -575,7 +585,7 @@ function resolveEffortLabel(definition: AgentModelDefinition, effort?: OpenAIRea
 		case 'meta':
 			return '-'
 		case 'mistral':
-			return toMistralReasoningEffort(effort ?? definition.reasoningEffort) ?? 'none'
+			return toMistralReasoningEffort(effort ?? definition.reasoningEffort, definition.id) ?? 'none'
 		case 'openai':
 		case 'chatgpt':
 			return effort ?? definition.reasoningEffort
@@ -587,7 +597,7 @@ function getExtraHeaders(
 	effort?: OpenAIReasoningEffort
 ): Record<string, string> | undefined {
 	if (definition.provider !== 'mistral') return undefined
-	const normalized = toMistralReasoningEffort(effort ?? definition.reasoningEffort)
+	const normalized = toMistralReasoningEffort(effort ?? definition.reasoningEffort, definition.id)
 	return normalized ? { [EFFORT_HEADER]: normalized } : undefined
 }
 
@@ -614,12 +624,7 @@ function getProviderOptions(definition: AgentModelDefinition, effort?: OpenAIRea
 				} satisfies GoogleGenerativeAIProviderOptions,
 			}
 		case 'mistral':
-			return {
-				mistral: {
-					structuredOutputs: true,
-					strictJsonSchema: true,
-				} satisfies MistralLanguageModelOptions,
-			}
+			return {}
 		case 'meta':
 			return {}
 		case 'openai':

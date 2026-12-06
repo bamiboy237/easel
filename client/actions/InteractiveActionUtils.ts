@@ -17,7 +17,7 @@ import {
 } from '../../shared/schema/AgentActionSchemas'
 import { Streaming } from '../../shared/types/Streaming'
 import { AgentHelpers } from '../AgentHelpers'
-import { compileExpression } from '../shapes/math/expression'
+import { compileExpression, normalizeGraphFunctionExpression } from '../shapes/math/expression'
 import { clampParameter, ShapeParameter } from '../shapes/math/parameters'
 import { EQUATION_TYPE, EquationShape, katexFontsLoaded, katexFontsReady, measureEquation } from '../shapes/EquationShapeUtil'
 import type { TldrawAgent } from '../agent/TldrawAgent'
@@ -177,11 +177,12 @@ export const GraphActionUtil = registerActionUtil(
 			if (!action.complete) return
 			const { editor } = this
 			const parameters = sanitizeParameters(action.parameters)
+			const paramNames = parameters.map((p) => p.name)
 			// Only functions that parse are kept, so the graph never shows a broken plot.
 			const labels = Array.isArray(action.labels) ? action.labels : []
 			const functions: GraphFunction[] = (action.functions ?? [])
 				.map((expression, i) => ({
-					expression: String(expression).trim().replace(/^y\s*=\s*/, ''),
+					expression: normalizeGraphFunctionExpression(String(expression), paramNames, action.xLabel),
 					label: String(labels[i] ?? '').trim(),
 				}))
 				.filter(({ expression }) => {

@@ -238,6 +238,11 @@ export class AgentAppPersistenceManager extends BaseAgentAppManager {
 
 	// --- Helper methods ---
 
+	private storageKey(key: string): string {
+		const prefix = this.app.boardId === 'default' ? STORAGE_PREFIX : `${STORAGE_PREFIX}:${this.app.boardId}`
+		return `${prefix}:${key}`
+	}
+
 	/**
 	 * Load a value from localStorage.
 	 */
@@ -246,7 +251,7 @@ export class AgentAppPersistenceManager extends BaseAgentAppManager {
 		if (!localStorage) return null
 
 		try {
-			const fullKey = `${STORAGE_PREFIX}:${key}`
+			const fullKey = this.storageKey(key)
 			const stored = localStorage.getItem(fullKey)
 			if (stored) {
 				return JSON.parse(stored) as T
@@ -266,7 +271,7 @@ export class AgentAppPersistenceManager extends BaseAgentAppManager {
 		if (!localStorage) return
 
 		try {
-			const fullKey = `${STORAGE_PREFIX}:${key}`
+			const fullKey = this.storageKey(key)
 			localStorage.setItem(fullKey, JSON.stringify(value))
 		} catch {
 			console.warn(`Couldn't save ${key} to localStorage`)

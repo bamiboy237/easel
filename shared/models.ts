@@ -77,7 +77,7 @@ export const AGENT_MODEL_DEFINITIONS = {
 		provider: 'mistral',
 		supportsPrefill: false,
 		supportsTemperature: false,
-		reasoningEffort: 'medium',
+		reasoningEffort: 'low',
 	},
 	'mistral-large-4': {
 		name: 'mistral-large-4',
@@ -93,7 +93,7 @@ export const AGENT_MODEL_DEFINITIONS = {
 		provider: 'mistral',
 		supportsPrefill: false,
 		supportsTemperature: false,
-		reasoningEffort: 'medium',
+		reasoningEffort: 'high',
 	},
 
 	// Meta models

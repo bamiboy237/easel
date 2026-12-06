@@ -127,3 +127,57 @@ test('isTransientModelError and withTransientRetry classify errors, retry before
 		(err: Error) => err.name === 'AbortError'
 	)
 })
+
+test('ActionStream skips isolated invalid actions while preserving comma rules and fails when zero survive', () => {
+	const mixed = new ActionStream('working')
+	const payload = JSON.stringify({
+		actions: [
+			{ _type: 'message', text: 123 },
+			{},
+			{ _type: 'message', text: 'recovered' },
+		],
+	})
+	const emitted = [...mixed.push(payload)]
+	assert.doesNotThrow(() => mixed.finish('stop'))
+	const completed = emitted.filter((a) => a.complete)
+	assert.equal(completed.length, 1)
+	assert.equal((completed[0] as { text: string }).text, 'recovered')
+
+	assert.throws(
+		() => [...new ActionStream('working').push('{"actions":[{"_type":"message","text":123} {"_type":"message","text":"recovered"}]}')],
+		/separator/
+	)
+
+	const allInvalid = new ActionStream('working')
+	const yielded = [...allInvalid.push('{"actions":[{"_type":"message","text":123}]}')]
+	assert.equal(yielded.length, 0)
+	assert.throws(() => allInvalid.finish('stop'))
+})
+
+test('ActionStream accepts bare single-action JSON objects and rejects non-action objects', () => {
+	const bareSimple = new ActionStream('working')
+	const simpleOut = [
+		...bareSimple.push('{"_type":"setMyView","intent":"zoom","x":0,"y":0,"w":800,"h":600}'),
+	]
+	assert.doesNotThrow(() => bareSimple.finish('stop'))
+	assert.equal(simpleOut.length, 1)
+	assert.equal(simpleOut[0]._type, 'setMyView')
+
+	const bareWithArrays = new ActionStream('working')
+	const arrayOut = [
+		...bareWithArrays.push('```json\n{"_type":"ask","question":"Layout?","choices":["Flow","Map"]}\n```'),
+	]
+	assert.doesNotThrow(() => bareWithArrays.finish('stop'))
+	assert.equal(arrayOut.length, 1)
+	assert.equal(arrayOut[0]._type, 'ask')
+
+	const bareInvalid = new ActionStream('working')
+	const invalidOut = [...bareInvalid.push('{"_type":"message","text":123}')]
+	assert.equal(invalidOut.length, 0)
+	assert.throws(() => bareInvalid.finish('stop'), /Invalid message instruction/)
+
+	assert.throws(() => [...new ActionStream('working').push('{"other":[]}')], /actions array/)
+	assert.throws(() => [...new ActionStream('working').push('{"other":1}')], /actions array/)
+})
+
+
