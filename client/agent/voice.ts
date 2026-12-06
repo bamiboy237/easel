@@ -44,12 +44,16 @@ export class VoiceListener {
 	private ws: WebSocket | null = null
 	private stream: MediaStream | null = null
 	private context: AudioContext | null = null
+	private source: MediaStreamAudioSourceNode | null = null
+	private node: AudioWorkletNode | null = null
+	private abort = new AbortController()
 	private timers: ReturnType<typeof setTimeout>[] = []
 	private pending = new Float32Array(0)
 	private text = ''
 	private heardSpeech = false
 	private lastSpeechAt = 0
 	private startedAt = 0
+	private starting = false
 	private finishing = false
 	private done = false
 
@@ -57,41 +61,70 @@ export class VoiceListener {
 
 	/** Start listening. Resolves false when the microphone or the session is unavailable. */
 	async start(keywords: string[] = []): Promise<boolean> {
+		if (this.starting || this.done) return false
+		this.starting = true
 		try {
 			const response = await fetch('/voice/session', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({ keywords }),
+				signal: this.abort.signal,
 			})
 			if (!response.ok) throw new Error(`voice session ${response.status}`)
 			const { key } = (await response.json()) as { key: string }
 			if (this.done) return false
 
-			this.stream = await navigator.mediaDevices.getUserMedia({
+			const stream = await navigator.mediaDevices.getUserMedia({
 				audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
 			})
-			if (this.done) return this.cleanup(), false
+			if (this.done) {
+				stream.getTracks().forEach((track) => track.stop())
+				return false
+			}
+			this.stream = stream
 
-			this.ws = new WebSocket('wss://api.openai.com/v1/realtime?intent=transcription', [
+			const ws = (this.ws = new WebSocket('wss://api.openai.com/v1/realtime?intent=transcription', [
 				'realtime',
 				`openai-insecure-api-key.${key}`,
-			])
-			this.ws.onmessage = (event) => this.handleEvent(JSON.parse(event.data as string))
-			this.ws.onerror = () => this.end(null)
-			this.ws.onclose = () => {
+			]))
+			ws.onmessage = (event) => {
+				try {
+					this.handleEvent(JSON.parse(event.data as string))
+				} catch (err) {
+					console.warn('Invalid transcription event:', err)
+				}
+			}
+			ws.onerror = () => this.end(null)
+			ws.onclose = () => {
 				if (!this.done) this.end(this.text.trim() || null)
 			}
 			await new Promise<void>((resolve, reject) => {
-				this.ws!.onopen = () => resolve()
-				this.timers.push(setTimeout(() => reject(new Error('voice connection timed out')), 8000))
+				if (this.done) return reject(new Error('listening cancelled'))
+				const timer = setTimeout(() => reject(new Error('voice connection timed out')), 8000)
+				this.timers.push(timer)
+				ws.onopen = () => {
+					clearTimeout(timer)
+					resolve()
+				}
 			})
+			if (this.done) {
+				this.cleanup()
+				return false
+			}
 
-			this.context = new AudioContext({ sampleRate: SAMPLE_RATE })
+			const ctx = (this.context = new AudioContext({ sampleRate: SAMPLE_RATE }))
 			const url = URL.createObjectURL(new Blob([WORKLET], { type: 'application/javascript' }))
-			await this.context.audioWorklet.addModule(url)
-			URL.revokeObjectURL(url)
-			const source = this.context.createMediaStreamSource(this.stream)
-			const node = new AudioWorkletNode(this.context, 'easel-capture')
+			try {
+				await ctx.audioWorklet.addModule(url)
+			} finally {
+				URL.revokeObjectURL(url)
+			}
+			if (this.done) {
+				this.cleanup()
+				return false
+			}
+			const source = (this.source = ctx.createMediaStreamSource(this.stream))
+			const node = (this.node = new AudioWorkletNode(ctx, 'easel-capture'))
 			node.port.onmessage = (event) => this.handleAudio(event.data as Float32Array)
 			source.connect(node)
 
@@ -123,6 +156,7 @@ export class VoiceListener {
 	cancel() {
 		if (this.done) return
 		this.done = true
+		this.abort.abort()
 		this.cleanup()
 	}
 
@@ -189,13 +223,24 @@ export class VoiceListener {
 	private end(text: string | null) {
 		if (this.done) return
 		this.done = true
+		this.abort.abort()
 		this.cleanup()
 		this.handlers.onEnd(text)
 	}
 
 	private stopMicrophone() {
+		if (this.node) {
+			this.node.port.onmessage = null
+			try { this.node.disconnect() } catch {}
+			this.node = null
+		}
+		if (this.source) {
+			try { this.source.disconnect() } catch {}
+			this.source = null
+		}
 		this.stream?.getTracks().forEach((track) => track.stop())
 		this.stream = null
+		this.pending = new Float32Array(0)
 		void this.context?.close().catch(() => {})
 		this.context = null
 	}
@@ -204,7 +249,15 @@ export class VoiceListener {
 		this.stopMicrophone()
 		this.timers.forEach(clearTimeout)
 		this.timers = []
-		if (this.ws && this.ws.readyState <= WebSocket.OPEN) this.ws.close()
-		this.ws = null
+		if (this.ws) {
+			this.ws.onopen = null
+			this.ws.onmessage = null
+			this.ws.onerror = null
+			this.ws.onclose = null
+			if (this.ws.readyState <= WebSocket.OPEN) {
+				try { this.ws.close() } catch {}
+			}
+			this.ws = null
+		}
 	}
 }

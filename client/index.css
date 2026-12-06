@@ -46,10 +46,10 @@ body {
 }
 
 .chat-panel {
+	position: relative;
 	display: flex;
 	flex-direction: column;
 	height: 100vh;
-	font-size: 14px;
 	background-color: var(--tl-color-panel);
 	border-left: 1px solid var(--tl-color-low);
 	color: var(--tl-color-text-1);
@@ -64,10 +64,6 @@ body {
 		height: 50vh;
 		width: 100vw;
 	}
-}
-
-.chat-panel {
-	position: relative;
 }
 
 .chat-panel * {

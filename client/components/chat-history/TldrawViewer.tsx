@@ -58,7 +58,7 @@ export function TldrawViewer({
 		if (currentElement) observer.observe(currentElement)
 
 		return () => {
-			if (currentElement) observer.unobserve(currentElement)
+			observer.disconnect()
 		}
 	}, [])
 

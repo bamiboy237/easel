@@ -36,13 +36,28 @@ export function VoiceControl() {
 	const mode = useValue('voice mode', () => voice?.$mode.get() ?? 'push', [voice])
 	const level = useValue('voice level', () => voice?.$level.get() ?? 0, [voice])
 	const voiceError = useValue('voice error', () => voice?.$error.get() ?? null, [voice])
-	const lastAi = useValue('voice last line', () => [...(voice?.$lines.get() ?? [])].reverse().find((l) => l.speaker === 'ai'), [voice])
+	const lastAi = useValue(
+		'voice last line',
+		() => {
+			const lines = voice?.$lines.get() ?? []
+			for (let i = lines.length - 1; i >= 0; i--) {
+				if (lines[i].speaker === 'ai') return lines[i]
+			}
+			return undefined
+		},
+		[voice]
+	)
 	const canUndo = useValue('voice can undo', () => !!lastAi?.passId && !!voice?.turnChanged(lastAi.passId), [voice, lastAi])
 	const holding = useRef(false)
 	const agent = AgentAppAgentsManager.getAgents(editor)[0]
 
 	useEffect(() => {
 		if (!voice) return
+		const release = () => {
+			if (!holding.current) return
+			holding.current = false
+			voice.pressEnd()
+		}
 		const down = (e: KeyboardEvent) => {
 			if (e.key !== TALK_KEY || e.repeat || isTyping(e.target) || !voice.isOn()) return
 			e.preventDefault()
@@ -50,15 +65,16 @@ export function VoiceControl() {
 			voice.pressStart()
 		}
 		const up = (e: KeyboardEvent) => {
-			if (e.key !== TALK_KEY || !holding.current) return
-			holding.current = false
-			voice.pressEnd()
+			if (e.key === TALK_KEY) release()
 		}
 		window.addEventListener('keydown', down)
 		window.addEventListener('keyup', up)
+		window.addEventListener('blur', release)
 		return () => {
+			release()
 			window.removeEventListener('keydown', down)
 			window.removeEventListener('keyup', up)
+			window.removeEventListener('blur', release)
 		}
 	}, [voice])
 
@@ -67,6 +83,11 @@ export function VoiceControl() {
 	const connecting = status === 'connecting'
 	// The ring around the mic follows the user's voice while the mic is open.
 	const ring = status === 'listening' ? Math.min(1, level * 14) : 0
+	const releasePointer = () => {
+		if (!holding.current) return
+		holding.current = false
+		voice.pressEnd()
+	}
 
 	return (
 		<div className={`voice-control voice-control--${status}${on || connecting ? ' voice-control--on' : ''}`} onPointerDown={(e) => e.stopPropagation()}>
@@ -80,15 +101,12 @@ export function VoiceControl() {
 				}}
 				onPointerDown={(e) => {
 					if (!on || mode !== 'push') return
-					e.currentTarget.setPointerCapture(e.pointerId)
+					try { e.currentTarget.setPointerCapture(e.pointerId) } catch {}
 					holding.current = true
 					voice.pressStart()
 				}}
-				onPointerUp={() => {
-					if (!holding.current) return
-					holding.current = false
-					voice.pressEnd()
-				}}
+				onPointerUp={releasePointer}
+				onPointerCancel={releasePointer}
 			>
 				<MicGlyph />
 			</button>

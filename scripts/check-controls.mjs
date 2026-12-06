@@ -248,7 +248,8 @@ function installHelpers() {
 
 async function main() {
 	const { chromium } = loadPlaywright()
-	const browser = await chromium.launch()
+	const executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
+	const browser = await chromium.launch(executablePath ? { executablePath } : undefined)
 	const page = await browser.newPage({ viewport: { width: 1900, height: 1100 }, deviceScaleFactor: 1 })
 	const errors = []
 	page.on('pageerror', (e) => errors.push(e.message))
@@ -270,6 +271,7 @@ async function main() {
 		await checkProgress(page)
 		await probePanAndZoom(page)
 		await checkLoopOn(page)
+		check(errors.length === 0, 'the page threw no uncaught errors', errors.slice(0, 3).join('; '))
 	} catch (error) {
 		fail('the check ran to the end', String(error?.stack || error))
 	} finally {

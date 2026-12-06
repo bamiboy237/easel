@@ -105,6 +105,9 @@ export class VoiceManager {
 	private speech = new Map<string, { responseId: string; tracker: SentenceTracker; cues: PointCue[]; nextCue: number; chars: number }>()
 	private timers = new Set<ReturnType<typeof setTimeout>>()
 	private cueTimers = new Set<ReturnType<typeof setTimeout>>()
+	private fadeTimer: ReturnType<typeof setTimeout> | null = null
+	private starting = false
+	private startAborted = false
 	private delegateRun: { callId: string; responseId: string; cancel: () => void } | null = null
 	private queuedResponse = false
 	private loudSince: number | null = null
@@ -135,62 +138,85 @@ export class VoiceManager {
 
 	/** Start a conversation. Push to talk holds the mic closed until the user presses. */
 	async start(mode: VoiceMode = this.$mode.get()) {
-		if (this.transport) return
-		this.$mode.set(mode)
-		this.$status.set('connecting')
-		this.$error.set(null)
-		this.requestId = `voice-${crypto.randomUUID()}`
-		this.boardSentRev = -1
-		const handlers: TransportHandlers = {
-			onEvent: (event) => this.handleEvent(event),
-			onPlaybackStart: (itemId, at) => this.handlePlaybackStart(itemId, at),
-			onPlaybackEnd: () => this.handlePlaybackEnd(),
-			onMicLevel: (level) => this.handleMicLevel(level),
-			onClose: () => {
-				if (this.transport) this.stop()
-			},
-		}
-		const preferred = readTransportPreference()
-		const kinds: ('webrtc' | 'websocket')[] = preferred === 'websocket' ? ['websocket'] : ['webrtc', 'websocket']
-		let reason: string | null = null
-		for (const kind of kinds) {
-			let transport: RealtimeTransport | null = null
-			try {
-				const key = await this.mintKey(mode)
-				transport = kind === 'webrtc' ? new WebRtcTransport(handlers) : new WebSocketTransport(handlers)
-				this.transport = transport
-				await transport.connect(key)
-				this.metrics.sessions.push({ startedAt: performance.now(), endedAt: null, transport: kind })
-				break
-			} catch (error) {
-				console.warn(`Voice over ${kind} is unavailable:`, error)
-				reason = voiceFailureReason(error) ?? reason
-				// No key, a refused key, or a blocked microphone fails the other route too.
-				if (error instanceof VoiceSetupError || isMicrophoneError(error)) {
-					transport?.close()
-					this.transport = null
-					break
-				}
-				// On a network without WebRTC, later conversations in this tab go straight to the WebSocket.
-				if (kind === 'webrtc') rememberWebRtcFailed()
-				this.transport = null
-				transport?.close()
+		if (this.transport || this.starting) return
+		this.starting = true
+		this.startAborted = false
+		try {
+			this.$mode.set(mode)
+			this.$status.set('connecting')
+			this.$error.set(null)
+			this.requestId = `voice-${crypto.randomUUID()}`
+			this.boardSentRev = -1
+			const handlers: TransportHandlers = {
+				onEvent: (event) => this.handleEvent(event),
+				onPlaybackStart: (itemId, at) => this.handlePlaybackStart(itemId, at),
+				onPlaybackEnd: () => this.handlePlaybackEnd(),
+				onMicLevel: (level) => this.handleMicLevel(level),
+				onClose: () => {
+					if (this.transport) this.stop()
+				},
 			}
+			const preferred = readTransportPreference()
+			const kinds: ('webrtc' | 'websocket')[] = preferred === 'websocket' ? ['websocket'] : ['webrtc', 'websocket']
+			let reason: string | null = null
+			for (const kind of kinds) {
+				if (this.startAborted) break
+				let transport: RealtimeTransport | null = null
+				try {
+					const key = await this.mintKey(mode)
+					if (this.startAborted) break
+					transport = kind === 'webrtc' ? new WebRtcTransport(handlers) : new WebSocketTransport(handlers)
+					this.transport = transport
+					await transport.connect(key)
+					if (this.startAborted) {
+						transport.close()
+						if (this.transport === transport) this.transport = null
+						break
+					}
+					this.metrics.sessions.push({ startedAt: performance.now(), endedAt: null, transport: kind })
+					break
+				} catch (error) {
+					console.warn(`Voice over ${kind} is unavailable:`, error)
+					reason = voiceFailureReason(error) ?? reason
+					// No key, a refused key, or a blocked microphone fails the other route too.
+					if (error instanceof VoiceSetupError || isMicrophoneError(error)) {
+						transport?.close()
+						this.transport = null
+						break
+					}
+					// On a network without WebRTC, later conversations in this tab go straight to the WebSocket.
+					if (kind === 'webrtc') rememberWebRtcFailed()
+					this.transport = null
+					transport?.close()
+				}
+			}
+			if (this.startAborted) {
+				this.transport = null
+				this.$status.set('off')
+				return
+			}
+			if (!this.transport) {
+				this.$status.set('error')
+				this.$error.set(reason ?? 'Could not reach OpenAI')
+				return
+			}
+			this.transport.setMicOpen(mode === 'handsfree')
+			this.syncBoard()
+			this.$status.set(mode === 'handsfree' ? 'listening' : 'ready')
+		} finally {
+			this.starting = false
 		}
-		if (!this.transport) {
-			this.$status.set('error')
-			this.$error.set(reason ?? 'Could not reach OpenAI')
-			return
-		}
-		this.transport.setMicOpen(mode === 'handsfree')
-		this.syncBoard()
-		this.$status.set(mode === 'handsfree' ? 'listening' : 'ready')
 	}
 
 	/** End the conversation. Work already on the board stays. */
 	stop() {
+		this.startAborted = true
 		const transport = this.transport
 		this.transport = null
+		if (this.releaseTimer) {
+			clearTimeout(this.releaseTimer)
+			this.releaseTimer = null
+		}
 		// What was playing when the conversation ended was heard only in part.
 		if (transport?.isPlaying()) this.cutLine(this.stopPlaybackQuietly(transport))
 		this.cancelPending('stopped')
@@ -199,6 +225,10 @@ export class VoiceManager {
 		const session = this.metrics.sessions[this.metrics.sessions.length - 1]
 		if (session && session.endedAt === null) session.endedAt = performance.now()
 		this.activeResponse = null
+		this.holdingSilence = false
+		this.toolCalls.clear()
+		this.speech.clear()
+		if (this.cancelledResponses.size > 200) this.cancelledResponses.clear()
 		this.pushing = false
 		this.$level.set(0)
 		this.$status.set('off')
@@ -685,7 +715,9 @@ export class VoiceManager {
 	private fadeMarks() {
 		const now = performance.now()
 		this.$marks.update((marks) => marks.filter((m) => m.fadingAt === null || now - m.fadingAt < 600).map((m) => (m.fadingAt === null ? { ...m, fadingAt: now } : m)))
-		setTimeout(() => {
+		if (this.fadeTimer) clearTimeout(this.fadeTimer)
+		this.fadeTimer = setTimeout(() => {
+			this.fadeTimer = null
 			const later = performance.now()
 			this.$marks.update((marks) => marks.filter((m) => m.fadingAt === null || later - m.fadingAt < 600))
 		}, 700)
@@ -701,7 +733,14 @@ export class VoiceManager {
 
 	private handlePlaybackEnd() {
 		// A cut-off line is saved by cutLine, as far as it was heard, not here in full.
-		if (!this.stoppingPlayback && !this.transport?.isPlaying()) this.saveLines()
+		if (!this.stoppingPlayback && !this.transport?.isPlaying()) {
+			this.saveLines()
+			if (this.speech.size > 20) {
+				for (const [id, entry] of this.speech) {
+					if (entry.responseId !== this.activeResponse) this.speech.delete(id)
+				}
+			}
+		}
 		if (this.activeResponse || this.delegateRun || this.pushing) return
 		this.$status.set(this.transport ? (this.$mode.get() === 'handsfree' ? 'listening' : 'ready') : 'off')
 		// Highlights stay a moment after the voice stops, then fade.
@@ -765,6 +804,10 @@ export class VoiceManager {
 		for (const timer of this.timers) clearTimeout(timer)
 		this.timers.clear()
 		this.cueTimers.clear()
+		if (this.fadeTimer) {
+			clearTimeout(this.fadeTimer)
+			this.fadeTimer = null
+		}
 		this.pendingCues = []
 		this.queuedResponse = false
 		if (this.delegateRun) {
