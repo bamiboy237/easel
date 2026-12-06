@@ -25,12 +25,16 @@ export interface AgentModeNode {
  * 1. Add the mode to AGENT_MODE_DEFINITIONS in AgentModeDefinitions.ts
  * 2. Add an entry here with the lifecycle hooks you need
  */
+const MAX_TODO_PASSES = 6
+const todoPasses = new WeakMap<TldrawAgent, number>()
+
 const _AGENT_MODE_CHART: Record<AgentModeDefinition['type'], AgentModeNode> = {
 	idling: {
 		onPromptStart(agent) {
 			agent.mode.setMode('working')
 		},
 		onEnter(agent, _fromMode) {
+			todoPasses.delete(agent)
 			agent.aside.capturePlan()
 			agent.todos.reset()
 			agent.frames.reset()
@@ -61,6 +65,7 @@ const _AGENT_MODE_CHART: Record<AgentModeDefinition['type'], AgentModeNode> = {
 			// Clear created shapes tracking and flush todos when a new user prompt starts
 			// This handles cases where a prompt starts while already in working mode (e.g., continuation, interrupt)
 			if (request.source === 'user') {
+				todoPasses.delete(agent)
 				// Keep the plan this request cuts short, so an aside can return to it.
 				agent.aside.capturePlan()
 				agent.todos.flush()
@@ -75,11 +80,16 @@ const _AGENT_MODE_CHART: Record<AgentModeDefinition['type'], AgentModeNode> = {
 			const incompleteTodos = todoList.filter((item) => item.status !== 'done')
 
 			if (incompleteTodos.length > 0) {
-				// Schedule continuation to complete remaining work
-				agent.schedule(
-					"Continue until all your todo items are marked as done. If you've completed the work, mark them as done, otherwise keep going."
-				)
-				return
+				const passes = (todoPasses.get(agent) ?? 0) + 1
+				if (passes <= MAX_TODO_PASSES) {
+					todoPasses.set(agent, passes)
+					// Schedule continuation to complete remaining work
+					agent.schedule(
+						"Continue until all your todo items are marked as done. If you've completed the work, mark them as done, otherwise keep going."
+					)
+					return
+				}
+				console.warn(`Stopping todo continuation after ${MAX_TODO_PASSES} passes with ${incompleteTodos.length} incomplete items.`)
 			}
 
 			// Fill the next frame of a map, one request per frame

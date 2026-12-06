@@ -17,6 +17,10 @@ export function normalizeQuote(text: string): string {
 /** The shortest quote that can count as the user asking for a change. */
 const MIN_QUOTE_LENGTH = 6
 
+/** Maximum failed-claim self-retries per user request. */
+const MAX_CLAIM_RETRIES = 2
+const failedClaimCounts = new WeakMap<object, { requestId?: string; count: number }>()
+
 /**
  * The agent claims user shapes that the user's message asks it to change by
  * description, such as "both sticky notes". The claim holds only when its quote
@@ -43,12 +47,18 @@ export const ClaimUserShapesActionUtil = registerActionUtil(
 
 			if (quote.length < MIN_QUOTE_LENGTH || !userText.includes(quote)) {
 				console.warn('Claim not granted: the quote is not in the user message.', action.quote)
-				this.agent.schedule({
-					agentMessages: [
-						`Your claim on ${ids.length === 1 ? 'a shape' : 'shapes'} was not granted, because its quote "${action.quote ?? ''}" is not in the user's current message. Claim the user's shapes only when their own words ask for the change, and quote those words exactly. If the user did not ask, leave their shapes as they are and tell them what you could not change.`,
-					],
-					source: 'self',
-				})
+				const { requestId } = this.agent.getPassIds()
+				const prev = failedClaimCounts.get(this.agent)
+				const count = prev && prev.requestId === requestId ? prev.count + 1 : 1
+				failedClaimCounts.set(this.agent, { requestId, count })
+				if (count <= MAX_CLAIM_RETRIES) {
+					this.agent.schedule({
+						agentMessages: [
+							`Your claim on ${ids.length === 1 ? 'a shape' : 'shapes'} was not granted, because its quote "${action.quote ?? ''}" is not in the user's current message. Claim the user's shapes only when their own words ask for the change, and quote those words exactly. If the user did not ask, leave their shapes as they are and tell them what you could not change.`,
+						],
+						source: 'self',
+					})
+				}
 				return
 			}
 			if (ids.length === 0) return

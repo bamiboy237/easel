@@ -29,14 +29,14 @@ export const SetMyViewActionUtil = registerActionUtil(
 				h: action.h,
 			})
 
-			this.agent.interrupt({
-				input: {
-					bounds,
-					agentMessages: [
-						`Just navigated to new area with the intent: ${action.intent}. Can now see the new area at (${roundedAction.x}, ${roundedAction.y}) and is ${roundedAction.w}x${roundedAction.h} in size.`, // this uses the action instead of the bounds because this will go in the chat history and so must be consistent with what the agent thinks the chat origin is
-					],
-				},
+			this.agent.schedule({
+				bounds,
+				source: 'self',
+				agentMessages: [
+					`Just navigated to new area with the intent: ${action.intent}. Can now see the new area at (${roundedAction.x}, ${roundedAction.y}) and is ${roundedAction.w}x${roundedAction.h} in size.`, // this uses the action instead of the bounds because this will go in the chat history and so must be consistent with what the agent thinks the chat origin is
+				],
 			})
+			this.agent.endResponseEarly()
 		}
 	}
 )

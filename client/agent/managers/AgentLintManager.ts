@@ -242,7 +242,7 @@ export class AgentLintManager extends BaseAgentManager {
 						type: 'live-value',
 						shapeIds: [convertTldrawIdToSimpleId(shape.id)],
 						texts: [`"${hit.phrase}" quotes the slider ${hit.parameter.shapeId}.${hit.parameter.name}`],
-						problemKey: `${hit.parameter.shapeId}.${hit.parameter.name}`,
+						problemKey: `${hit.parameter.shapeId}.${hit.parameter.name}:${hit.phrase}`,
 					})
 				}
 			}
@@ -289,10 +289,10 @@ export class AgentLintManager extends BaseAgentManager {
 		// Get all geo shapes to check for overlaps
 		const geoShapes = shapes.filter((shape) => shape.type === 'geo')
 
-		// Only return shapes that overlap with any geo shape
+		// Only return shapes that overlap with another geo shape
 		const result: TLShape[] = []
 		for (const shape of shapesWithGrowY) {
-			const overlapsWithGeo = geoShapes.some((geoShape) => this.shapesOverlap(shape, geoShape))
+			const overlapsWithGeo = geoShapes.some((geoShape) => geoShape.id !== shape.id && this.shapesOverlap(shape, geoShape))
 			if (overlapsWithGeo) {
 				result.push(shape)
 			}
@@ -307,11 +307,19 @@ export class AgentLintManager extends BaseAgentManager {
 	private getOverlappingTextGroups(shapes: TLShape[]): TLShape[][] {
 		const { editor } = this.agent
 		const groups: TLShape[][] = []
+		const hasTextCache = new Map<TLShapeId, boolean>()
 		const hasText = (shape: TLShape) => {
+			const cached = hasTextCache.get(shape.id)
+			if (cached !== undefined) return cached
 			// Arrow labels and frame titles sit on their own shapes by design
-			if (shape.type === 'arrow' || shape.type === 'frame') return false
+			if (shape.type === 'arrow' || shape.type === 'frame') {
+				hasTextCache.set(shape.id, false)
+				return false
+			}
 			const text = editor.getShapeUtil(shape).getText(shape)
-			return text !== undefined && text.trim().length > 0
+			const ok = text !== undefined && text.trim().length > 0
+			hasTextCache.set(shape.id, ok)
+			return ok
 		}
 		// Empty boxes count too: text that crosses a background box's edge is unreadable there
 		const isCandidate = (shape: TLShape) => hasText(shape) || shape.type === 'geo'
@@ -321,6 +329,15 @@ export class AgentLintManager extends BaseAgentManager {
 
 		if (shapesWithText.length < 2) {
 			return groups
+		}
+
+		// Precompute effective ink bounds once per candidate shape instead of per O(N^2) pair.
+		const boundsCache = new Map<TLShapeId, Box | null>()
+		const getCollisionBounds = (shape: TLShape): Box | null => {
+			if (boundsCache.has(shape.id)) return boundsCache.get(shape.id)!
+			const resolved = this.getTextInkBounds(shape) ?? editor.getShapePageBounds(shape) ?? null
+			boundsCache.set(shape.id, resolved)
+			return resolved
 		}
 
 		// Use union-find to group overlapping shapes
@@ -352,7 +369,7 @@ export class AgentLintManager extends BaseAgentManager {
 				const shapeB = shapesWithText[j]
 				if (!checked.has(shapeA.id) && !checked.has(shapeB.id)) continue
 				if (!hasText(shapeA) && !hasText(shapeB)) continue
-				if (this.textCollides(shapeA, shapeB)) {
+				if (this.textCollides(shapeA, shapeB, getCollisionBounds(shapeA), getCollisionBounds(shapeB))) {
 					union(shapeA, shapeB)
 				}
 			}
@@ -386,6 +403,7 @@ export class AgentLintManager extends BaseAgentManager {
 		const arrowShapes = shapes.filter((shape) => shape.type === 'arrow') as TLArrowShape[]
 
 		const friendlessArrows = arrowShapes.filter((arrow) => {
+			if (arrow.id.endsWith('-leader')) return false
 			const bindings = getArrowBindings(editor, arrow)
 			// An arrow is "friendless" if it has no start or end binding
 			return !bindings.start || !bindings.end
@@ -402,10 +420,10 @@ export class AgentLintManager extends BaseAgentManager {
 	 * Check if two text-bearing shapes collide. Text placed fully inside a box or note is a
 	 * label, not a collision. A sliver of overlap from text padding is ignored.
 	 */
-	private textCollides(shapeA: TLShape, shapeB: TLShape): boolean {
+	private textCollides(shapeA: TLShape, shapeB: TLShape, cachedBoundsA?: Box | null, cachedBoundsB?: Box | null): boolean {
 		const { editor } = this.agent
-		const boundsA = this.getTextInkBounds(shapeA) ?? editor.getShapePageBounds(shapeA)
-		const boundsB = this.getTextInkBounds(shapeB) ?? editor.getShapePageBounds(shapeB)
+		const boundsA = cachedBoundsA !== undefined ? cachedBoundsA : (this.getTextInkBounds(shapeA) ?? editor.getShapePageBounds(shapeA))
+		const boundsB = cachedBoundsB !== undefined ? cachedBoundsB : (this.getTextInkBounds(shapeB) ?? editor.getShapePageBounds(shapeB))
 		if (!boundsA || !boundsB || !Box.Collides(boundsA, boundsB)) return false
 
 		const isContainer = (shape: TLShape) => shape.type === 'geo' || shape.type === 'note'

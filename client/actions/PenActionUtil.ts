@@ -46,15 +46,22 @@ export const PenActionUtil = registerActionUtil(
 			if (!action.shapeId) return
 			const shapeId = `shape:${action.shapeId}` as TLShapeId
 
-			action.points = action.points.map((point) => helpers.removeOffsetFromVec(point))
+			action.points = action.points
+				.map((point) => helpers.removeOffsetFromVec(point))
+				.filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y))
+			if (action.points.length < 2) return
 
 			if (action.closed) {
 				const firstPoint = action.points[0]
 				action.points.push(firstPoint)
 			}
 
-			const minX = Math.min(...action.points.map((p) => p.x))
-			const minY = Math.min(...action.points.map((p) => p.y))
+			let minX = Infinity
+			let minY = Infinity
+			for (const p of action.points) {
+				if (p.x < minX) minX = p.x
+				if (p.y < minY) minY = p.y
+			}
 
 			const points: VecModel[] =
 				action.style === 'smooth' && action.points.length >= 3

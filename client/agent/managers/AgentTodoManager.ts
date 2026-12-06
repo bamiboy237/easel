@@ -54,13 +54,13 @@ export class AgentTodoManager extends BaseAgentManager {
 	 * @param text - The text of the todo item.
 	 * @returns The id of the todo item.
 	 */
-	push(id: TodoId, text: string) {
+	push(id: TodoId, text: string, status: TodoItem['status'] = 'todo') {
 		this.$todoList.update((todoItems) => {
 			return [
 				...todoItems,
 				{
 					id,
-					status: 'todo' as const,
+					status,
 					text,
 				},
 			]

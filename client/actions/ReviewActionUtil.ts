@@ -39,7 +39,8 @@ export const ReviewActionUtil = registerActionUtil(
 			// Schedule the review
 			this.agent.schedule({
 				bounds,
-				message: getReviewMessage(action.intent),
+				source: 'self',
+				agentMessages: [getReviewMessage(action.intent)],
 				contextItems: [contextArea],
 			})
 		}

@@ -134,17 +134,32 @@ function remeasureStep(agent: TldrawAgent, id: TLShapeId, baseRev: number) {
 	if (!shape || shape.type !== EQUATION_TYPE) return
 	const size = measureEquation(shape.props.latex, shape.props.size)
 	if (Math.abs(size.w - shape.props.w) < 2 && Math.abs(size.h - shape.props.h) < 2) return
-	agent.commands.execute(
-		'agent',
-		'equation-measure',
-		() => {
-			editor.updateShape<EquationShape>({ id, type: EQUATION_TYPE, props: size })
-			alignStep(agent, id)
-			const step = editor.getShape(id)
-			if (step) attachStepNotes(agent, step.parentId, id)
-		},
-		{ baseRev }
-	)
+	agent.setIsActingOnEditor(true)
+	try {
+		agent.commands.execute(
+			'agent',
+			'equation-measure',
+			() => {
+				editor.run(
+					() => {
+						editor.updateShape<EquationShape>({ id, type: EQUATION_TYPE, props: size })
+						alignStep(agent, id)
+						const step = editor.getShape(id)
+						if (step) attachStepNotes(agent, step.parentId, id)
+					},
+					{ ignoreShapeLock: true, history: 'ignore' }
+				)
+			},
+			{
+				baseRev,
+				allowedShapeIds: agent.getAllowedShapeIds(),
+				userText: agent.getRequestUserText(),
+				...agent.getPassIds(),
+			}
+		)
+	} finally {
+		agent.setIsActingOnEditor(false)
+	}
 }
 
 /** The inks of one-curve graphs in order: blue, red pencil, forest, charcoal (indices into PLOT_INKS). */
@@ -431,8 +446,8 @@ function applySceneAction(editor: Editor, action: Streaming<SceneAction>, helper
 	editor.createShape<SceneShape>({ id, type: SCENE_TYPE, x: at.x, y: at.y, props, meta })
 	// The preview and the finished scene settle the same way, so the scene does not jump.
 	settleBlock(helpers.agent, id)
-	// A scene squeezed into a full frame gets readable room, in the frame or beside it.
-	fitInFrame(helpers.agent, id, chrome)
+	// A scene squeezed into a full frame gets readable room once finished.
+	if (!streaming) fitInFrame(helpers.agent, id, chrome)
 }
 
 /**

@@ -41,95 +41,33 @@ export const PlaceActionUtil = registerActionUtil(
 			const referenceShape = editor.getShape(referenceShapeId)
 			if (!shape || !referenceShape) return
 
-			const bbA = editor.getShapePageBounds(shape)!
-			const bbR = editor.getShapePageBounds(referenceShape)!
-			if (side === 'top' && align === 'start') {
-				editor.updateShape({
-					id: shapeId,
-					type: shape.type,
-					x: bbR.minX + alignOffset,
-					y: bbR.minY - bbA.height - sideOffset,
-				})
-			} else if (side === 'top' && align === 'center') {
-				editor.updateShape({
-					id: shapeId,
-					type: shape.type,
-					x: bbR.midX - bbA.width / 2 + alignOffset,
-					y: bbR.minY - bbA.height - sideOffset,
-				})
-			} else if (side === 'top' && align === 'end') {
-				editor.updateShape({
-					id: shapeId,
-					type: shape.type,
-					x: bbR.maxX - bbA.width - alignOffset,
-					y: bbR.minY - bbA.height - sideOffset,
-				})
-			} else if (side === 'bottom' && align === 'start') {
-				editor.updateShape({
-					id: shapeId,
-					type: shape.type,
-					x: bbR.minX + alignOffset,
-					y: bbR.maxY + sideOffset,
-				})
-			} else if (side === 'bottom' && align === 'center') {
-				editor.updateShape({
-					id: shapeId,
-					type: shape.type,
-					x: bbR.midX - bbA.width / 2 + alignOffset,
-					y: bbR.maxY + sideOffset,
-				})
-			} else if (side === 'bottom' && align === 'end') {
-				editor.updateShape({
-					id: shapeId,
-					type: shape.type,
-					x: bbR.maxX - bbA.width - alignOffset,
-					y: bbR.maxY + sideOffset,
-				})
-				// LEFT SIDE (corrected)
-			} else if (side === 'left' && align === 'start') {
-				editor.updateShape({
-					id: shapeId,
-					type: shape.type,
-					x: bbR.minX - bbA.width - sideOffset,
-					y: bbR.minY + alignOffset,
-				})
-			} else if (side === 'left' && align === 'center') {
-				editor.updateShape({
-					id: shapeId,
-					type: shape.type,
-					x: bbR.minX - bbA.width - sideOffset,
-					y: bbR.midY - bbA.height / 2 + alignOffset,
-				})
-			} else if (side === 'left' && align === 'end') {
-				editor.updateShape({
-					id: shapeId,
-					type: shape.type,
-					x: bbR.minX - bbA.width - sideOffset,
-					y: bbR.maxY - bbA.height - alignOffset,
-				})
-				// RIGHT SIDE (corrected)
-			} else if (side === 'right' && align === 'start') {
-				editor.updateShape({
-					id: shapeId,
-					type: shape.type,
-					x: bbR.maxX + sideOffset,
-					y: bbR.minY + alignOffset,
-				})
-			} else if (side === 'right' && align === 'center') {
-				editor.updateShape({
-					id: shapeId,
-					type: shape.type,
-					x: bbR.maxX + sideOffset,
-					y: bbR.midY - bbA.height / 2 + alignOffset,
-				})
-			} else if (side === 'right' && align === 'end') {
-				editor.updateShape({
-					id: shapeId,
-					type: shape.type,
-					x: bbR.maxX + sideOffset,
-					y: bbR.maxY - bbA.height - alignOffset,
-				})
+			const bbA = editor.getShapePageBounds(shape)
+			const bbR = editor.getShapePageBounds(referenceShape)
+			if (!bbA || !bbR) return
+
+			let targetX = bbA.minX
+			let targetY = bbA.minY
+
+			if (side === 'top' || side === 'bottom') {
+				targetY = side === 'top' ? bbR.minY - bbA.height - sideOffset : bbR.maxY + sideOffset
+				if (align === 'start') targetX = bbR.minX + alignOffset
+				else if (align === 'center') targetX = bbR.midX - bbA.width / 2 + alignOffset
+				else if (align === 'end') targetX = bbR.maxX - bbA.width - alignOffset
+			} else if (side === 'left' || side === 'right') {
+				targetX = side === 'left' ? bbR.minX - bbA.width - sideOffset : bbR.maxX + sideOffset
+				if (align === 'start') targetY = bbR.minY + alignOffset
+				else if (align === 'center') targetY = bbR.midY - bbA.height / 2 + alignOffset
+				else if (align === 'end') targetY = bbR.maxY - bbA.height - alignOffset
 			}
+
+			const beforeLocal = editor.getPointInParentSpace(shapeId, { x: bbA.minX, y: bbA.minY })
+			const afterLocal = editor.getPointInParentSpace(shapeId, { x: targetX, y: targetY })
+			editor.updateShape({
+				id: shapeId,
+				type: shape.type,
+				x: shape.x + (afterLocal.x - beforeLocal.x),
+				y: shape.y + (afterLocal.y - beforeLocal.y),
+			})
 		}
 	}
 )

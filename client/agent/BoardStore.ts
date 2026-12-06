@@ -31,6 +31,11 @@ interface StoredBoard {
 	commands: BoardCommand[]
 }
 
+const FLUSH_DEBOUNCE_MS = 250
+const MIN_RETRY_MS = 1000
+const MAX_RETRY_MS = 30_000
+const textEncoder = new TextEncoder()
+
 /**
  * Keeps the board in the local board store. Each command is appended as it is
  * recorded, and a full snapshot is saved periodically. On load, the board is
@@ -40,7 +45,11 @@ interface StoredBoard {
 export class BoardStore {
 	private persisted = 0
 	private queue: BoardCommand[] = []
-	private flushing: Promise<void> | null = null
+	private flushing: Promise<boolean> | null = null
+	private flushTimer: ReturnType<typeof setTimeout> | null = null
+	private retryTimer: ReturnType<typeof setTimeout> | null = null
+	private retryDelayMs = MIN_RETRY_MS
+	private flushWaiters: Array<(ok: boolean) => void> = []
 	private commandsSinceSnapshot = 0
 	private lastSnapshotAt = Date.now()
 	private snapshotting = false
@@ -96,29 +105,77 @@ export class BoardStore {
 		}
 	}
 
-	/** Write any commands that are not stored yet. */
-	flush(): Promise<void> {
-		if (this.flushing) return this.flushing.then(() => (this.queue.length > 0 ? this.flush() : undefined))
-		if (this.queue.length === 0) return Promise.resolve()
+	private scheduleFlush(delayMs = FLUSH_DEBOUNCE_MS) {
+		if (this.disposed || this.flushTimer) return
+		this.flushTimer = setTimeout(() => {
+			this.flushTimer = null
+			void this.flush()
+		}, delayMs)
+	}
+
+	private scheduleRetry() {
+		if (this.disposed || this.retryTimer) return
+		const delay = this.retryDelayMs
+		this.retryDelayMs = Math.min(MAX_RETRY_MS, this.retryDelayMs * 2)
+		this.retryTimer = setTimeout(() => {
+			this.retryTimer = null
+			void this.flush()
+		}, delay)
+	}
+
+	/** Write any commands that are not stored yet. Returns false if persistence failed. */
+	flush(): Promise<boolean> {
+		if (this.flushTimer) {
+			clearTimeout(this.flushTimer)
+			this.flushTimer = null
+		}
+		if (this.retryTimer) {
+			clearTimeout(this.retryTimer)
+			this.retryTimer = null
+		}
+		if (this.disposed) return Promise.resolve(false)
+		if (this.flushing) {
+			return new Promise<boolean>((resolve) => {
+				this.flushWaiters.push(resolve)
+			})
+		}
+		if (this.queue.length === 0) return Promise.resolve(true)
 		const batch = this.queue.splice(0)
+		let ok = false
 		this.flushing = this.post('commands', { commands: batch })
+			.then(() => {
+				ok = true
+				this.retryDelayMs = MIN_RETRY_MS
+				return true
+			})
 			.catch((error) => {
-				// Keep the batch and try again with the next command or snapshot.
+				// Keep the batch and retry with bounded backoff.
 				this.queue.unshift(...batch)
 				console.error('Could not save board commands.', error)
+				this.scheduleRetry()
+				return false
 			})
 			.finally(() => {
 				this.flushing = null
+				const waiters = this.flushWaiters.splice(0)
+				if (ok && this.queue.length > 0 && !this.disposed) {
+					void this.flush().then((nextOk) => {
+						for (const resolve of waiters) resolve(nextOk)
+					})
+				} else {
+					for (const resolve of waiters) resolve(ok)
+				}
 			})
 		return this.flushing
 	}
 
 	/** Save a full snapshot at the current revision. Skipped while an agent is mid-pass. */
 	async saveSnapshot(): Promise<boolean> {
-		if (this.snapshotting || this.isAgentBusy()) return false
+		if (this.snapshotting || this.disposed || this.isAgentBusy()) return false
 		this.snapshotting = true
 		try {
-			await this.flush()
+			const flushed = await this.flush()
+			if (!flushed || this.disposed || this.isAgentBusy()) return false
 			// Read the revision and the document together, between commands.
 			const rev = this.commands.getRev()
 			const { document } = getSnapshot(this.editor.store)
@@ -136,6 +193,16 @@ export class BoardStore {
 
 	dispose() {
 		this.disposed = true
+		if (this.flushTimer) {
+			clearTimeout(this.flushTimer)
+			this.flushTimer = null
+		}
+		if (this.retryTimer) {
+			clearTimeout(this.retryTimer)
+			this.retryTimer = null
+		}
+		const waiters = this.flushWaiters.splice(0)
+		for (const resolve of waiters) resolve(false)
 		for (const cleanup of this.cleanups) cleanup()
 		this.cleanups = []
 	}
@@ -150,7 +217,7 @@ export class BoardStore {
 				this.persisted = history.length
 				this.queue.push(...added)
 				this.commandsSinceSnapshot += added.filter((command) => command.status === 'applied').length
-				void this.flush()
+				this.scheduleFlush()
 				if (this.commandsSinceSnapshot >= SNAPSHOT_EVERY_COMMANDS) void this.saveSnapshot()
 			})
 		)
@@ -161,16 +228,34 @@ export class BoardStore {
 			}
 		}, SNAPSHOT_CHECK_MS)
 		this.cleanups.push(() => clearInterval(timer))
+
+		if (typeof window !== 'undefined') {
+			const onPageHide = () => {
+				void this.flush()
+			}
+			const onVisibilityChange = () => {
+				if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+					void this.flush()
+				}
+			}
+			window.addEventListener('pagehide', onPageHide)
+			document?.addEventListener('visibilitychange', onVisibilityChange)
+			this.cleanups.push(() => {
+				window.removeEventListener('pagehide', onPageHide)
+				document?.removeEventListener('visibilitychange', onVisibilityChange)
+			})
+		}
 	}
 
 	private async post(path: 'commands' | 'snapshots', data: unknown) {
 		const body = JSON.stringify(data)
+		const byteLength = textEncoder.encode(body).length
 		const response = await fetch(`/board/${this.boardId}/${path}`, {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
 			body,
 			// A command written just before a reload still reaches the store.
-			keepalive: body.length < KEEPALIVE_LIMIT,
+			keepalive: byteLength < KEEPALIVE_LIMIT,
 		})
 		if (!response.ok) throw new Error(`Board store answered ${response.status}.`)
 	}

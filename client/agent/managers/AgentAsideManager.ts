@@ -76,7 +76,9 @@ export class AgentAsideManager extends BaseAgentManager {
 			(from && findClearSpaceBeside(editor, from, ASIDE_SIZE)) ??
 			findClearSpaceInView(editor, ASIDE_SIZE) ??
 			new Box(editor.getViewportPageBounds().x + 40, editor.getViewportPageBounds().y + 40, ASIDE_SIZE.w, ASIDE_SIZE.h)
-		this.capturePlan()
+		const current = this.$active.get()
+		if (current?.plan && !this.lastPlan) this.lastPlan = current.plan
+		else this.capturePlan()
 		const aside: ActiveAside = {
 			topic,
 			region: { x: region.x, y: region.y, w: region.w, h: region.h },

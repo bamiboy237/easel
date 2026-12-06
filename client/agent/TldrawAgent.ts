@@ -4,7 +4,6 @@ import { cancelVideoJobs, runningVideoJobs } from '../shapes/video/jobs'
 import { atom, Editor, RecordsDiff, reverseRecordsDiff, structuredClone, TLRecord, TLShapeId } from 'tldraw'
 import { convertTldrawShapeToFocusedShape } from '../../shared/format/convertTldrawShapeToFocusedShape'
 import { AgentModelName } from '../../shared/models'
-import { parseAgentAction } from '../../shared/schema/parseAgentAction'
 import { AgentAction } from '../../shared/types/AgentAction'
 import { AgentInput } from '../../shared/types/AgentInput'
 import { AgentPrompt, BaseAgentPrompt } from '../../shared/types/AgentPrompt'
@@ -267,6 +266,7 @@ export class TldrawAgent {
 		// Dispose all managers
 		this.actions.dispose()
 		this.aside.dispose()
+		this.frames.dispose()
 		this.marks.dispose()
 		this.ink.dispose()
 		this.chat.dispose()
@@ -278,17 +278,17 @@ export class TldrawAgent {
 		this.modelName.dispose()
 		this.requests.dispose()
 		this.todos.dispose()
+		this.toolGroups.dispose()
 
 		// Note: Agent removal from registry is handled by AgentAppAgentsManager.deleteAgent()
 	}
 
 	/**
-	 * Whether the agent is currently acting on the editor or not.
-	 * This flag is used to prevent agent actions from being recorded as user actions.
-	 *
-	 * Do not use this to check if the agent is currently working on a request. Use `isGenerating` instead.
+	 * Ref-counted nesting depth for editor mutations made by the agent, so
+	 * nested acting scopes never prematurely clear the guard while preventing agent
+	 * edits from being recorded as user actions.
 	 */
-	private isActingOnEditor = false
+	private actingDepth = 0
 
 	/** The board revision that the most recent request read. */
 	private lastBaseRev = 0
@@ -415,15 +415,15 @@ export class TldrawAgent {
 	 * @returns true if the agent is currently acting, false otherwise.
 	 */
 	getIsActingOnEditor(): boolean {
-		return this.isActingOnEditor
+		return this.actingDepth > 0
 	}
 
 	/**
 	 * Set whether the agent is currently acting on the editor.
-	 * @param value - true if the agent is acting, false otherwise.
+	 * @param value - true to enter an acting scope, false to leave it.
 	 */
 	setIsActingOnEditor(value: boolean): void {
-		this.isActingOnEditor = value
+		this.actingDepth = Math.max(0, this.actingDepth + (value ? 1 : -1))
 	}
 
 	// ==================== Request Handling ====================
@@ -435,9 +435,12 @@ export class TldrawAgent {
 	 * @param helpers - The helpers to use.
 	 * @returns The fully assembled prompt.
 	 */
-	async preparePrompt(request: AgentRequest, helpers: AgentHelpers): Promise<AgentPrompt> {
+	async preparePrompt(
+		request: AgentRequest,
+		helpers: AgentHelpers,
+		{ signal }: { signal?: AbortSignal } = {}
+	): Promise<AgentPrompt> {
 		const { promptPartUtils } = this
-		const transformedParts: PromptPart[] = []
 
 		// Get available prompt part types from the current mode
 		const modeDefinition = this.mode.getCurrentModeDefinition()
@@ -448,15 +451,19 @@ export class TldrawAgent {
 		}
 
 		const availablePromptPartTypes = modeDefinition.parts
-
-		for (const promptPartType of availablePromptPartTypes) {
-			const util = promptPartUtils[promptPartType]
-			if (!util) throw new Error(`Prompt part util not found for part type: ${promptPartType}`)
-			const part = await util.getPart(structuredClone(request), helpers)
-			if (!part) continue
-			transformedParts.push(part)
+		const parts = await Promise.all(
+			availablePromptPartTypes.map(async (promptPartType) => {
+				if (signal?.aborted) return null
+				const util = promptPartUtils[promptPartType]
+				if (!util) throw new Error(`Prompt part util not found for part type: ${promptPartType}`)
+				return util.getPart(structuredClone(request), helpers)
+			})
+		)
+		if (signal?.aborted) {
+			throw new DOMException('Aborted', 'AbortError')
 		}
 
+		const transformedParts = parts.filter((part): part is PromptPart => !!part)
 		return Object.fromEntries(transformedParts.map((part) => [part.type, part])) as AgentPrompt
 	}
 
@@ -488,7 +495,7 @@ export class TldrawAgent {
 			throw new Error('Agent is already prompting. Please wait for the current prompt to finish.')
 		}
 
-		if (this.isActingOnEditor) {
+		if (this.getIsActingOnEditor()) {
 			throw new Error(
 				"Agent is already acting. It's illegal to prompt an agent during an action. Please use schedule instead."
 			)
@@ -496,71 +503,78 @@ export class TldrawAgent {
 
 		this.requests.setIsPrompting(true)
 
-		const request = this.requests.getFullRequestFromInput(input)
-		const startingNode = this.mode.getCurrentModeNode()
-		startingNode.onPromptStart?.(this, request)
-
-		// Submit the request to the agent.
 		try {
-			await this.request(request)
-		} catch (e) {
-			console.error('Error data:', e)
-			const landed = this.actions.getLastWork() !== null
-			const asked = this.lastUserRequest ? [...this.lastUserRequest.userMessages, ...this.lastUserRequest.agentMessages][0] ?? '' : ''
-			const quoted = asked.length > 90 ? `${asked.slice(0, 88)}...` : asked
-			this.$outcome.set({ status: 'failed', message: describeRequestError(e, landed), landed, request: quoted ? `Your request: "${quoted}"` : '' })
-			this.requests.setIsPrompting(false)
-			this.requests.setCancelFn(null)
-			return
-		}
+			const request = this.requests.getFullRequestFromInput(input)
+			const startingNode = this.mode.getCurrentModeNode()
+			startingNode.onPromptStart?.(this, request)
 
-		// The agent asked a question: nothing else runs until the user answers.
-		if (this.waitingForAnswer) {
+			let requestSucceeded = false
+			try {
+				await this.request(request)
+				requestSucceeded = true
+			} catch (e) {
+				console.error('Error data:', e)
+				const landed = this.actions.getLastWork() !== null
+				const asked = this.lastUserRequest ? [...this.lastUserRequest.userMessages, ...this.lastUserRequest.agentMessages][0] ?? '' : ''
+				const quoted = asked.length > 90 ? `${asked.slice(0, 88)}...` : asked
+				this.$outcome.set({ status: 'failed', message: describeRequestError(e, landed), landed, request: quoted ? `Your request: "${quoted}"` : '' })
+			}
+
+			const pending = this.requests.getScheduledRequest()
+			const interruptedByUser = pending?.source === 'user'
+
+			// The agent asked a question: nothing else runs until the user answers (unless a new user interrupt arrived).
+			if (this.waitingForAnswer && !interruptedByUser) {
+				this.requests.clearScheduledRequest()
+				this.mode.setMode('idling')
+				return
+			}
+
+			if (requestSucceeded && !interruptedByUser) {
+				let modeChanged = true
+				while (!this.requests.getScheduledRequest() && modeChanged) {
+					modeChanged = false
+					const currentModeType = this.mode.getCurrentModeType()
+					const currentModeNode = this.mode.getCurrentModeNode()
+					currentModeNode.onPromptEnd?.(this, request) // in case onPromptEnd switches modes
+					const newModeType = this.mode.getCurrentModeType()
+					if (newModeType !== currentModeType) {
+						modeChanged = true
+					}
+				}
+			}
+
+			// If there's still no scheduled request, quit
+			const scheduledRequest = this.requests.getScheduledRequest()
+			const eventualModeType = this.mode.getCurrentModeType()
+			const eventualModeDefinition = this.mode.getCurrentModeDefinition()
+			if (!scheduledRequest) {
+				if (requestSucceeded && eventualModeDefinition.active) {
+					throw new Error(
+						`Agent is not allowed to become inactive during the active mode: ${eventualModeType}`
+					)
+				}
+				return
+			}
+
+			// If there *is* a scheduled request, append continuation data if present
+			const resolvedData = await Promise.all(scheduledRequest.data)
+			if (resolvedData.length > 0) {
+				this.chat.push({
+					type: 'continuation',
+					data: resolvedData,
+				})
+			}
+
+			// Handle the scheduled request and clear it
 			this.requests.clearScheduledRequest()
-			this.mode.setMode('idling')
-			this.requests.setIsPrompting(false)
-			this.requests.setCancelFn(null)
-			return
-		}
-
-		let modeChanged = true
-		while (!this.requests.getScheduledRequest() && modeChanged) {
-			modeChanged = false
-			const currentModeType = this.mode.getCurrentModeType()
-			const currentModeNode = this.mode.getCurrentModeNode()
-			currentModeNode.onPromptEnd?.(this, request) // in case onPromptEnd switches modes
-			const newModeType = this.mode.getCurrentModeType()
-			if (newModeType !== currentModeType) {
-				modeChanged = true
+			await this.prompt(scheduledRequest, { nested: true })
+		} finally {
+			if (!nested) {
+				this.requests.setIsPrompting(false)
+				this.requests.setCancelFn(null)
 			}
 		}
-
-		// If there's still no scheduled request, quit
-		const scheduledRequest = this.requests.getScheduledRequest()
-		const eventualModeType = this.mode.getCurrentModeType()
-		const eventualModeDefinition = this.mode.getCurrentModeDefinition()
-		if (!scheduledRequest) {
-			if (eventualModeDefinition.active) {
-				throw new Error(
-					`Agent is not allowed to become inactive during the active mode: ${eventualModeType}`
-				)
-			}
-			this.requests.setIsPrompting(false)
-			this.requests.setCancelFn(null)
-			return
-		}
-
-		// If there *is* a scheduled request...
-		// Add the scheduled request to chat history
-		const resolvedData = await Promise.all(scheduledRequest.data)
-		this.chat.push({
-			type: 'continuation',
-			data: resolvedData,
-		})
-
-		// Handle the scheduled request and clear it
-		this.requests.clearScheduledRequest()
-		await this.prompt(scheduledRequest, { nested: true })
 	}
 
 	/**
@@ -696,6 +710,8 @@ export class TldrawAgent {
 	 */
 	interrupt({ input, mode }: { input: AgentInput | null; mode?: AgentModeType }) {
 		this.requests.cancel()
+		this.todos.reset()
+		this.context.clear()
 		if (mode) {
 			this.mode.setMode(mode)
 		}
@@ -829,7 +845,7 @@ export class TldrawAgent {
 			// this response is checked against it.
 			const baseRev = prefetch?.baseRev ?? this.commands.getRev()
 			this.lastBaseRev = baseRev
-			const prompt = prefetch?.prompt ?? (await this.preparePrompt(request, helpers))
+			const prompt = prefetch?.prompt ?? (await this.preparePrompt(request, helpers, { signal }))
 			let incompleteDiff: RecordsDiff<TLRecord> | null = null
 			const actionPromises: Promise<void>[] = []
 			let completedActions = 0
@@ -837,14 +853,6 @@ export class TldrawAgent {
 				for await (const action of this.streamAgentActions({ prompt, signal, response: prefetch?.response })) {
 					// After a question, the rest of the response waits for the answer.
 					if (cancelled || this.waitingForAnswer || this.endResponse) break
-
-					const validatedAction = action.complete
-						? {
-							...parseAgentAction(action, modeDefinition.type),
-							complete: true as const,
-							time: action.time,
-						}
-						: action
 
 					// Set acting flag BEFORE editor.run so user action tracker ignores all changes
 					// including diff reverts that happen before act() is called
@@ -871,7 +879,7 @@ export class TldrawAgent {
 								}
 
 								// Sanitize the agent's action
-								const transformedAction = actionUtil.sanitizeAction(validatedAction, helpers)
+								const transformedAction = actionUtil.sanitizeAction(action, helpers)
 								if (!transformedAction) {
 									return
 								}
@@ -909,6 +917,7 @@ export class TldrawAgent {
 				await Promise.all(actionPromises)
 			} catch (e) {
 				if (e === 'Cancelled by user' || (e instanceof Error && e.name === 'AbortError')) {
+					for (const p of actionPromises) void p.catch(() => {})
 					return
 				}
 				// The response reached the output limit. Its finished actions are on the
@@ -926,6 +935,7 @@ export class TldrawAgent {
 					})
 					return
 				}
+				for (const p of actionPromises) void p.catch(() => {})
 				this.onError(e)
 				throw e
 			} finally {
@@ -974,14 +984,44 @@ export class TldrawAgent {
 		/** A response already asked for, such as a prefetched map frame. */
 		response?: Promise<Response>
 	}): AsyncGenerator<Streaming<AgentAction>> {
-		const res = response ? await response : await fetch('/stream', {
-			method: 'POST',
-			body: JSON.stringify(prompt),
-			headers: {
-				'Content-Type': 'application/json',
-			},
-			signal,
-		})
+		const fetchWithRetry = async () => {
+			const delays = [500, 1500]
+			for (let attempt = 0; ; attempt++) {
+				const res = await fetch('/stream', {
+					method: 'POST',
+					body: JSON.stringify(prompt),
+					headers: { 'Content-Type': 'application/json' },
+					signal,
+				})
+				if (res.ok || attempt >= delays.length || ![429, 502, 503, 504].includes(res.status)) {
+					return res
+				}
+				await res.body?.cancel().catch(() => {})
+				const retryAfterHeader = res.headers.get('Retry-After')
+				const retryAfterMs =
+					retryAfterHeader && /^\d+$/.test(retryAfterHeader.trim())
+						? Math.min(10_000, Math.max(250, Number(retryAfterHeader.trim()) * 1000))
+						: delays[attempt]
+				await new Promise<void>((resolve, reject) => {
+					if (signal.aborted) {
+						reject(signal.reason ?? new DOMException('Aborted', 'AbortError'))
+						return
+					}
+					const timer = setTimeout(() => {
+						signal.removeEventListener('abort', onAbort)
+						resolve()
+					}, retryAfterMs)
+					const onAbort = () => {
+						clearTimeout(timer)
+						signal.removeEventListener('abort', onAbort)
+						reject(signal.reason ?? new DOMException('Aborted', 'AbortError'))
+					}
+					signal.addEventListener('abort', onAbort, { once: true })
+				})
+			}
+		}
+
+		const res = response ? await response : await fetchWithRetry()
 
 		if (!res.ok) {
 			throw new Error(`Agent request failed (${res.status}).`)
@@ -995,32 +1035,39 @@ export class TldrawAgent {
 		const decoder = new TextDecoder()
 		let buffer = ''
 
+		const parseEvent = (block: string): Streaming<AgentAction> | null => {
+			const dataLines = block
+				.split(/\r?\n/)
+				.filter((line) => line.startsWith('data:'))
+				.map((line) => line.slice(5).trimStart())
+			if (dataLines.length === 0) return null
+			const data = JSON.parse(dataLines.join('\n'))
+			if ('error' in data) {
+				throw new Error(data.error)
+			}
+			return data as Streaming<AgentAction>
+		}
+
 		try {
 			while (true) {
 				const { value, done } = await reader.read()
 				if (done) break
 
 				buffer += decoder.decode(value, { stream: true })
-				const actions = buffer.split('\n\n')
-				buffer = actions.pop() || ''
+				const events = buffer.split(/\r?\n\r?\n/)
+				buffer = events.pop() || ''
 
-				for (const action of actions) {
-					const match = action.match(/^data: (.+)$/m)
-					if (match) {
-						try {
-							const data = JSON.parse(match[1])
+				for (const event of events) {
+					const parsed = parseEvent(event)
+					if (parsed) yield parsed
+				}
+			}
 
-							// If the response contains an error, throw it
-							if ('error' in data) {
-								throw new Error(data.error)
-							}
-
-							const agentAction: Streaming<AgentAction> = data
-							yield agentAction
-						} catch (err: any) {
-							throw new Error(err.message)
-						}
-					}
+			buffer += decoder.decode()
+			if (buffer.trim()) {
+				for (const event of buffer.split(/\r?\n\r?\n/)) {
+					const parsed = parseEvent(event)
+					if (parsed) yield parsed
 				}
 			}
 		} finally {

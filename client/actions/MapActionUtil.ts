@@ -21,15 +21,20 @@ export const MapActionUtil = registerActionUtil(
 		}
 
 		override sanitizeAction(action: Streaming<MapAction>, helpers: AgentHelpers) {
-			if (!action.complete) return action
+			if (!action.complete || !Array.isArray(action.frames)) return action
+			action.frames = action.frames.filter((f) => f && typeof f === 'object')
 			for (const frame of action.frames) {
-				frame.frameId = helpers.ensureShapeIdIsUnique(frame.frameId)
+				const rawId =
+					typeof frame.frameId === 'string' && frame.frameId.trim()
+						? frame.frameId
+						: ('frame' as NonNullable<typeof frame.frameId>)
+				frame.frameId = helpers.ensureShapeIdIsUnique(rawId)
 			}
 			return action
 		}
 
 		override applyAction(action: Streaming<MapAction>, helpers: AgentHelpers) {
-			if (!action.complete || action.frames.length === 0) return
+			if (!action.complete || !action.frames?.length) return
 			const { editor } = this
 
 			// The row is read at a glance when the whole map is in view, so frames stay
@@ -38,8 +43,10 @@ export const MapActionUtil = registerActionUtil(
 			// about 15 px. Wide frames invite small text and long lines, and a row of
 			// them can only be read one frame at a time.
 			const n = action.frames.length
-			const w = clamp(action.frameWidth, 480, n >= 3 ? 640 : n === 2 ? 860 : 1600)
-			const h = clamp(action.frameHeight, 400, n >= 2 ? 900 : 2000)
+			const rawWidth = Number.isFinite(action.frameWidth) ? action.frameWidth : 640
+			const rawHeight = Number.isFinite(action.frameHeight) ? action.frameHeight : 540
+			const w = clamp(rawWidth, 480, n >= 3 ? 640 : n === 2 ? 860 : 1600)
+			const h = clamp(rawHeight, 400, n >= 2 ? 900 : 2000)
 			const origin = getMapOrigin(editor.getViewportPageBounds(), editor.getCurrentPageBounds())
 
 			const frames: MapFrame[] = action.frames.map((frame, i) => {

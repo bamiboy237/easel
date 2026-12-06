@@ -8,7 +8,7 @@ export const CanvasLintsPartUtil = registerPromptPartUtil(
 	class CanvasLintsPartUtil extends PromptPartUtil<CanvasLintsPart> {
 		static override type = 'canvasLints' as const
 
-		override getPart(request: AgentRequest, _helpers: AgentHelpers): CanvasLintsPart {
+		override getPart(request: AgentRequest, helpers: AgentHelpers): CanvasLintsPart {
 			const { editor, agent } = this
 			if (!editor) return { type: 'canvasLints', lints: [] }
 
@@ -26,9 +26,11 @@ export const CanvasLintsPartUtil = registerPromptPartUtil(
 					? agent.lints.getShapesToLint()
 					: shapesInBounds
 
-			// Get unsurfaced lints and mark them as surfaced
+			// Get unsurfaced lints and mark them as surfaced when preparing an actual request
 			const lints = agent.lints.getUnsurfacedLintsForShapes(shapesToCheck)
-			agent.lints.markLintsAsSurfaced(lints)
+			if (!helpers.speculative) {
+				agent.lints.markLintsAsSurfaced(lints)
+			}
 
 			return {
 				type: 'canvasLints',

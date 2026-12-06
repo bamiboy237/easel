@@ -18,13 +18,14 @@ export const UpsertTodoListItemActionUtil = registerActionUtil(
 
 			const index = this.agent.todos.getTodos().findIndex((item) => item.id === id)
 			if (index === -1) {
-				if (!text) {
-					this.agent.interrupt({
-						input: 'You must provide text when creating a new todo item.',
+				if (!text?.trim()) {
+					this.agent.schedule({
+						agentMessages: ['You must provide non-empty text when creating a new todo item.'],
+						source: 'self',
 					})
 					return
 				}
-				this.agent.todos.push(id, text)
+				this.agent.todos.push(id, text, status)
 			} else {
 				this.agent.todos.update({ id, status, text })
 			}
