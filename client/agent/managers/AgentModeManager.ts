@@ -48,9 +48,8 @@ export class AgentModeManager extends BaseAgentManager {
 	setMode(newMode: AgentModeType) {
 		const fromMode = this.getCurrentModeType()
 
-		// TODO see if this is needed, or if it should just be a return, or if we can remove it entirely
 		if (fromMode === newMode) {
-			throw new Error(`Agent is already in mode: ${newMode}`)
+			return
 		}
 
 		const fromModeNode = this.getCurrentModeNode()

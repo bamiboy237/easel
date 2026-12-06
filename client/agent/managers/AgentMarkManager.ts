@@ -7,6 +7,7 @@ import { VoiceListener } from '../voice'
 import { ANNOTATION_BINDING, bindAnnotation, followDescendants } from '../../shapes/AnnotationBindingUtil'
 import { getThreadOpenAt, getThreadOwnIds, markThreadFresh, measureThreadHeight, PIN_SIZE, THREAD_TYPE, THREAD_WIDTH, ThreadEntry, ThreadShape } from '../../shapes/ThreadShapeUtil'
 import { getBoardSettings } from '../boardSettings'
+import { isRestoringRecords } from '../restoring'
 import { BaseAgentManager } from './BaseAgentManager'
 
 /** The mark's stroke is drawn at this scale of the pen's smallest size. */
@@ -63,6 +64,7 @@ export class AgentMarkManager extends BaseAgentManager {
 	/** A pen circle the user just drew, offered as a mark for a few seconds. */
 	private $chip = atom<{ shapeId: TLShapeId; bounds: BoxModel } | null>('mark chip', null)
 	private chipTimeout: ReturnType<typeof setTimeout> | null = null
+	private reflowRaf: number | null = null
 	/** Mark and speak: whether the app is listening for the question, and what it heard. */
 	private listener: VoiceListener | null = null
 	private $listening = atom<'off' | 'starting' | 'listening' | 'heard'>('mark listening', 'off')
@@ -73,8 +75,18 @@ export class AgentMarkManager extends BaseAgentManager {
 	constructor(agent: ConstructorParameters<typeof BaseAgentManager>[0]) {
 		super(agent)
 		const { editor } = agent
-		// The microphone never outlives the app.
-		this.disposables.add(() => this.stopListening())
+		// The microphone and pending timers never outlive the app.
+		this.disposables.add(() => {
+			this.stopListening()
+			if (this.chipTimeout) {
+				clearTimeout(this.chipTimeout)
+				this.chipTimeout = null
+			}
+			if (this.reflowRaf !== null) {
+				cancelAnimationFrame(this.reflowRaf)
+				this.reflowRaf = null
+			}
+		})
 		// When a drag or resize ends, threads that followed onto other work move
 		// clear. Only an actual move counts: the selection's bounds are noted at
 		// pointer down and compared after the release settles.
@@ -88,7 +100,9 @@ export class AgentMarkManager extends BaseAgentManager {
 			if (info.name !== 'pointer_up' || !pressed) return
 			const before = pressed
 			pressed = null
-			requestAnimationFrame(() => {
+			if (this.reflowRaf !== null) cancelAnimationFrame(this.reflowRaf)
+			this.reflowRaf = requestAnimationFrame(() => {
+				this.reflowRaf = null
 				const ids = editor.getSelectedShapeIds()
 				const after = editor.getSelectionPageBounds()
 				if (ids.length === 0 || !after || (before.bounds && before.bounds.equals(after))) return
@@ -109,7 +123,7 @@ export class AgentMarkManager extends BaseAgentManager {
 		// folded thread, such as an answer, open it again.
 		this.disposables.add(
 			editor.store.sideEffects.registerBeforeChangeHandler('shape', (prev, next) => {
-				if (next.type !== THREAD_TYPE) return next
+				if (isRestoringRecords() || next.type !== THREAD_TYPE) return next
 				const thread = next as ThreadShape
 				if ((prev as ThreadShape).props.entries === thread.props.entries) return next
 				const h = measureThreadHeight(editor, thread.props.entries)
@@ -423,12 +437,13 @@ export class AgentMarkManager extends BaseAgentManager {
 		// downward, so leave room for two more lines; a longer answer moves the note
 		// once, when it is finished, if it would cover something.
 		const room = { w: THREAD_WIDTH, h: h + 2 * 24 }
-		const view = editor.getViewportPageBounds()
-		const beside = findClearSpaceBeside(editor, markBounds, room)
 		const spot =
 			(draft.noteAt ? new Box(draft.noteAt.x, draft.noteAt.y, THREAD_WIDTH, h) : null) ??
 			findNoteSpot(editor, markBounds, room) ??
-			(beside && view.contains(beside) ? beside : null) ??
+			(() => {
+				const beside = findClearSpaceBeside(editor, markBounds, room)
+				return beside && editor.getViewportPageBounds().contains(beside) ? beside : null
+			})() ??
 			new Box(markBounds.maxX + 24, markBounds.y, THREAD_WIDTH, h)
 		const threadId = createShapeId(`thread-${draft.id}`)
 		markThreadFresh(threadId)
@@ -625,9 +640,10 @@ export class AgentMarkManager extends BaseAgentManager {
 		})
 		const targetIds = thread.props.targetIds.filter((id) => editor.getShape(id as TLShapeId)) as TLShapeId[]
 		const markId = thread.props.markShapeId as TLShapeId
+		const targetBounds = targetIds.map((id) => editor.getShapePageBounds(id)).filter((b): b is Box => !!b)
 		const bounds =
 			(markId && editor.getShapePageBounds(markId)) ||
-			Box.Common(targetIds.map((id) => editor.getShapePageBounds(id)).filter((b): b is Box => !!b)) ||
+			(targetBounds.length > 0 ? Box.Common(targetBounds) : null) ||
 			editor.getShapePageBounds(threadId)!
 		this.send(
 			{ id: threadId, kind: thread.props.kind as MarkKind, bounds: bounds.toJson(), shapeId: markId || null, targetIds, text: question, threadId, history },

@@ -32,9 +32,13 @@ export class AgentHelpers {
 	 */
 	editor: Editor
 
-	constructor(agent: TldrawAgent) {
+	/** True when building a speculative background prompt that must not consume state. */
+	readonly speculative: boolean
+
+	constructor(agent: TldrawAgent, { speculative = false }: { speculative?: boolean } = {}) {
 		this.agent = agent
 		this.editor = agent.editor
+		this.speculative = speculative
 		const origin = agent.chatOrigin.getOrigin()
 		this.offset = {
 			x: -origin.x,
@@ -259,13 +263,11 @@ export class AgentHelpers {
 	 * @returns The unique id (always without the "shape:" prefix).
 	 */
 	ensureShapeIdIsUnique(id = 'shape' as SimpleShapeId): SimpleShapeId {
-		// todo: remove default and have a better handling of cases where id is undefined
-
 		const { editor } = this.agent
-		// Defensively strip the prefix in case the model incorrectly includes it
+		const cleanId = (typeof id === 'string' && id ? id.replace(/^shape:/, '') : 'shape') as SimpleShapeId
 
 		// Ensure the id is unique by incrementing a number at the end
-		let newId = id
+		let newId = cleanId
 		let existingShape = editor.getShape(`shape:${newId}` as TLShapeId)
 		while (existingShape) {
 			newId = /^.*(\d+)$/.exec(newId)?.[1]
@@ -276,9 +278,12 @@ export class AgentHelpers {
 			existingShape = editor.getShape(`shape:${newId}` as TLShapeId)
 		}
 
-		// If the id was transformed, track it so that future events can refer to it by its original id.
+		// If the id was transformed (or stripped), track it so future actions resolve it.
 		if (id !== newId) {
 			this.shapeIdMap.set(id, newId)
+		}
+		if (cleanId !== newId) {
+			this.shapeIdMap.set(cleanId, newId)
 		}
 
 		return newId as SimpleShapeId
@@ -290,6 +295,7 @@ export class AgentHelpers {
 	 * @returns The real id, or null if the shape doesn't exist.
 	 */
 	ensureShapeIdExists(id: SimpleShapeId): SimpleShapeId | null {
+		if (!id || typeof id !== 'string') return null
 		const { editor } = this.agent
 
 		// If there's already a transformed ID, use that
@@ -298,10 +304,16 @@ export class AgentHelpers {
 			return existingId as SimpleShapeId
 		}
 
+		const cleanId = id.replace(/^shape:/, '') as SimpleShapeId
+		const existingCleanId = cleanId !== id ? this.shapeIdMap.get(cleanId) : undefined
+		if (existingCleanId) {
+			return existingCleanId as SimpleShapeId
+		}
+
 		// If there's an existing shape with this ID, use that
-		const existingShape = editor.getShape(createShapeId(id))
+		const existingShape = editor.getShape(createShapeId(cleanId))
 		if (existingShape) {
-			return id
+			return cleanId
 		}
 
 		// Otherwise, give up
@@ -403,7 +415,7 @@ export class AgentHelpers {
 	unroundAndRestoreNumber(number: number, key: string): number {
 		const diff = this.roundingDiffMap.get(key)
 		if (diff === undefined) return number
-		return number + diff
+		return number - diff
 	}
 
 	/**
@@ -435,7 +447,7 @@ export class AgentHelpers {
 		const key = `${shape.shapeId}_${property as string}`
 		const diff = this.roundingDiffMap.get(key)
 		if (diff === undefined) return shape
-		;(shape[property] as number) += diff
+		;(shape[property] as number) -= diff
 		return shape
 	}
 

@@ -79,7 +79,9 @@ export function MarkComposer() {
 
 	useEffect(() => {
 		setText('')
-		if (draft) requestAnimationFrame(() => inputRef.current?.focus())
+		if (!draft) return
+		const raf = requestAnimationFrame(() => inputRef.current?.focus())
+		return () => cancelAnimationFrame(raf)
 	}, [draft?.id])
 
 	// Escape drops the note wherever the keyboard is, not only in its text line:
@@ -122,16 +124,20 @@ export function MarkComposer() {
 				const from = editor.screenToPage({ x: anchor.x + screen.x, y: anchor.y + screen.y })
 				const zoom = editor.getZoomLevel()
 				const target = e.currentTarget
-				target.setPointerCapture(e.pointerId)
+				try {
+					target.setPointerCapture(e.pointerId)
+				} catch {}
 				const move = (ev: PointerEvent) =>
 					agent.marks.moveDraftNote({ x: from.x + (ev.clientX - start.x) / zoom, y: from.y + (ev.clientY - start.y) / zoom })
 				const up = () => {
 					target.removeEventListener('pointermove', move)
 					target.removeEventListener('pointerup', up)
+					target.removeEventListener('pointercancel', up)
 					inputRef.current?.focus()
 				}
 				target.addEventListener('pointermove', move)
 				target.addEventListener('pointerup', up)
+				target.addEventListener('pointercancel', up)
 			}}
 		>
 			<div className="mark-composer-label">

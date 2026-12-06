@@ -217,16 +217,30 @@ function boxHitsDisc(b: Box, c: Vec, r: number) {
 	return dx * dx + dy * dy < r * r
 }
 
+const MAX_STROKE_SAMPLES = 400
+
 /** Points every few pixels along a polyline, for the stroke obstacles. */
 export function sampleStroke(points: Vec[], unitsPerPixel: number, spacingPx = 6): Vec[] {
-	const out: Vec[] = []
-	const step = spacingPx * unitsPerPixel
+	if (!points.length || !Number.isFinite(unitsPerPixel) || unitsPerPixel <= 0) return []
+	let totalLen = 0
 	for (let i = 1; i < points.length; i++) {
 		const [a, b] = [points[i - 1], points[i]]
-		if (![...a, ...b].every(Number.isFinite)) continue
-		const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / step))
-		for (let k = 0; k < n; k++) out.push([a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n])
+		if (Number.isFinite(a[0]) && Number.isFinite(a[1]) && Number.isFinite(b[0]) && Number.isFinite(b[1])) {
+			totalLen += Math.hypot(b[0] - a[0], b[1] - a[1])
+		}
 	}
-	if (points.length) out.push(points[points.length - 1])
+	const out: Vec[] = []
+	const step = Math.max(spacingPx * unitsPerPixel, totalLen / MAX_STROKE_SAMPLES || 1e-6)
+	for (let i = 1; i < points.length && out.length < MAX_STROKE_SAMPLES; i++) {
+		const [a, b] = [points[i - 1], points[i]]
+		if (!Number.isFinite(a[0]) || !Number.isFinite(a[1]) || !Number.isFinite(b[0]) || !Number.isFinite(b[1])) continue
+		const len = Math.hypot(b[0] - a[0], b[1] - a[1])
+		const n = Math.min(MAX_STROKE_SAMPLES - out.length, Math.max(1, Math.ceil(len / step)))
+		for (let k = 0; k < n && out.length < MAX_STROKE_SAMPLES; k++) {
+			out.push([a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n])
+		}
+	}
+	const last = points[points.length - 1]
+	if (out.length < MAX_STROKE_SAMPLES && Number.isFinite(last[0]) && Number.isFinite(last[1])) out.push(last)
 	return out
 }

@@ -6,54 +6,51 @@ import latinItalic from '@fontsource-variable/source-serif-4/files/source-serif-
 import latin from '@fontsource-variable/source-serif-4/files/source-serif-4-latin-standard-normal.woff2?url'
 import { DEFAULT_THEME, TLDefaultColor, TLFontFace, TLTheme, TLThemeColors, TLThemeFont } from 'tldraw'
 
-// Warm paper and ink, in the spirit of claude.ai's day theme.
-export const PAPER = '#FAF8F3'
-const SHEET = '#FFFEFB'
-const INK = '#1F1E1B'
-const RULE = '#E2DED4'
-export const CLAY = '#C2603E'
-// A muted forest green, the app's one accent, shared with the chat panel.
-const ACCENT = '#344C41'
+// Precision monochrome canvas and Geist accent, following DESIGN.md.
+export const PAPER = '#FAFAFA'
+const SHEET = '#FFFFFF'
+const INK = '#171717'
+const RULE = '#EAEAEA'
+export const CLAY = '#D97706'
+// Interactive blue accent from Vercel's design system, shared with controls and focus rings.
+const ACCENT = '#0072F5'
 
 /**
- * Ink tones for each palette color. Hues keep their usual meaning, so an agent
- * that draws "blue" for one vector component and "red" for another still reads
- * correctly, but every tone is muted to sit on paper.
+ * Ink tones for each palette color. Hues keep clear semantic separation on
+ * bright #FAFAFA / #FFFFFF surfaces while staying disciplined and readable.
  */
 const INKS = {
 	black: INK,
-	grey: '#7A7468',
-	'light-violet': '#9466AD',
-	violet: '#6E4C93',
-	blue: '#2F5B9A',
-	'light-blue': '#3A78B5',
-	yellow: '#B07F1A',
+	grey: '#666666',
+	'light-violet': '#9333EA',
+	violet: '#7820BC',
+	blue: '#0062D1',
+	'light-blue': '#0072F5',
+	yellow: '#B45309',
 	orange: CLAY,
-	green: '#2D7556',
-	'light-green': '#4C8740',
-	'light-red': '#C45E4E',
-	red: '#AE3B2C',
+	green: '#398E4A',
+	'light-green': '#45A557',
+	'light-red': '#FF5B4F',
+	red: '#E5484D',
 	white: SHEET,
 } as const
 
 /**
- * Fill tints and note colors, picked by hand. Blending a muted ink with paper turns
- * it grey, so these are clean watercolor washes of each hue instead.
+ * Clean light tint fills and note washes matched to the monochrome #FAFAFA canvas.
  */
 const WASHES: Record<keyof typeof INKS, { tint: string; note: string }> = {
-	// The default sticky note is the same yellow as a thread's note, so the board has one yellow.
-	black: { tint: '#E6E1D6', note: '#F9EDB0' },
-	grey: { tint: '#ECE8DF', note: '#E4DFD4' },
-	'light-violet': { tint: '#EFE3F3', note: '#E7D4EF' },
-	violet: { tint: '#E7DDF0', note: '#DCCBEA' },
-	blue: { tint: '#DDE7F4', note: '#CEDCF0' },
-	'light-blue': { tint: '#E0EDF7', note: '#D1E5F4' },
-	yellow: { tint: '#F7E8C0', note: '#F5DC97' },
-	orange: { tint: '#F8DFD1', note: '#F5CDB6' },
-	green: { tint: '#DAEBE0', note: '#CAE3D1' },
-	'light-green': { tint: '#E4EFD8', note: '#D9E9C6' },
-	'light-red': { tint: '#F9E2DB', note: '#F6D2C7' },
-	red: { tint: '#F4DAD4', note: '#F0C6BD' },
+	black: { tint: '#EBEBEB', note: '#F7EEB8' },
+	grey: { tint: '#F2F2F2', note: '#EAEAEA' },
+	'light-violet': { tint: '#F3E8FF', note: '#EAD8FD' },
+	violet: { tint: '#ECE0F8', note: '#DFCDF2' },
+	blue: { tint: '#E6F0FC', note: '#D5E7FA' },
+	'light-blue': { tint: '#E8F3FF', note: '#D6EBFF' },
+	yellow: { tint: '#FEF3C7', note: '#FDE68A' },
+	orange: { tint: '#FFEDD5', note: '#FED7AA' },
+	green: { tint: '#E6F4EA', note: '#D3ECD9' },
+	'light-green': { tint: '#EAF7ED', note: '#D8F1DE' },
+	'light-red': { tint: '#FFE7E5', note: '#FFD2CE' },
+	red: { tint: '#FDE8E8', note: '#FAD2D2' },
 	white: { tint: SHEET, note: SHEET },
 }
 
@@ -72,17 +69,15 @@ function inkColor(ink: string, wash: { tint: string; note: string }): TLDefaultC
 		linedFill: mix(ink, PAPER, 0.25),
 		semi: wash.tint,
 		pattern: mix(ink, PAPER, 0.35),
-		// Frames are quiet sheets: a hairline in the frame's tone over slightly lighter paper.
 		frameHeadingStroke: mix(ink, RULE, 0.7),
 		frameHeadingFill: SHEET,
 		frameStroke: mix(ink, RULE, 0.7),
 		frameFill: SHEET,
-		frameText: mix(INK, PAPER, 0.25),
-		// The default note color is black, so its wash is the classic pale yellow.
+		frameText: mix(INK, PAPER, 0.2),
 		noteFill: wash.note,
 		noteText: INK,
-		highlightSrgb: mix(ink, '#F5D76E', 0.55),
-		highlightP3: mix(ink, '#F5D76E', 0.55),
+		highlightSrgb: mix(ink, '#FDE68A', 0.55),
+		highlightP3: mix(ink, '#FDE68A', 0.55),
 	}
 }
 
@@ -96,9 +91,9 @@ const paperLight: TLThemeColors = {
 	noteBorder: RULE,
 	snap: ACCENT,
 	selectionStroke: ACCENT,
-	selectionFill: 'rgba(52, 76, 65, 0.12)',
-	brushFill: 'rgba(31, 30, 27, 0.05)',
-	brushStroke: 'rgba(31, 30, 27, 0.25)',
+	selectionFill: 'rgba(0, 114, 245, 0.1)',
+	brushFill: 'rgba(0, 0, 0, 0.04)',
+	brushStroke: 'rgba(0, 0, 0, 0.25)',
 	selectedContrast: SHEET,
 	laser: ACCENT,
 	...(Object.fromEntries(

@@ -103,6 +103,25 @@ export class AgentActionManager extends BaseAgentManager {
 	reset(): void {
 		this.rejectionPasses = 0
 		this.rejectionNoticePending = false
+		this.clearTimers()
+		this.$protectedFlash.set([])
+		this.$changeGhosts.set([])
+	}
+
+	override dispose(): void {
+		this.clearTimers()
+		super.dispose()
+	}
+
+	private clearTimers(): void {
+		if (this.protectedFlashTimeout) {
+			clearTimeout(this.protectedFlashTimeout)
+			this.protectedFlashTimeout = null
+		}
+		if (this.changeGhostTimeout) {
+			clearTimeout(this.changeGhostTimeout)
+			this.changeGhostTimeout = null
+		}
 	}
 
 	/** Called as each request starts. A new user request gets a fresh retry budget. */

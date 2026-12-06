@@ -103,7 +103,12 @@ export async function runWidgetJob(agent: TldrawAgent, id: TLShapeId, context: W
 				continue
 			}
 			// Run it before it is shown: it must start cleanly, and every control must do something.
-			const smoke = await smokeTestWidget(code, { params: Object.fromEntries(Object.values(params).map((p) => [p.name, p.value])), state }, { width: request.width, height: request.height })
+			const smoke = await smokeTestWidget(
+				code,
+				{ params: Object.fromEntries(Object.values(params).map((p) => [p.name, p.value])), state },
+				{ width: request.width, height: request.height },
+				controller.signal
+			)
 			if (controller.signal.aborted) break
 			console.info(`Widget ${id} smoke test: ${smoke.tested} controls, ${smoke.problems.length} problems.`, smoke.problems)
 			if (!best || (best.fatal && !smoke.fatal) || (best.fatal === smoke.fatal && smoke.problems.length < best.problems.length)) best = { code, ...smoke }

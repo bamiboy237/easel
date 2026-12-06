@@ -95,6 +95,7 @@ PURE_GREEN = LIGHT_BROWN = DARK_BROWN = GREEN
 # Type. Sizes are Manim font sizes; nothing smaller than SMALL reads on the board.
 
 SERIF = _os.environ.get("EASEL_SERIF") or "DejaVu Serif"
+del _os
 SANS = "Inter"
 
 TITLE = 36

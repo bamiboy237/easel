@@ -52,7 +52,10 @@ export function fitInFrame(agent: TldrawAgent, id: TLShapeId, chrome: number): {
 		const b = editor.getShapePageBounds(child)
 		if (b) inside.push(b)
 	})
-	const clearOf = (box: Box, obstacles: Box[]) => obstacles.every((o) => !box.clone().expandBy(PAD).collides(o))
+	const clearOf = (box: Box, obstacles: Box[]) => {
+		const padded = box.clone().expandBy(PAD)
+		return obstacles.every((o) => !padded.collides(o))
+	}
 	const wanted = new Box(bounds.x, bounds.y, w, h)
 	const fitsWhere = (box: Box) => frameBounds.clone().expandBy(-PAD).contains(box) && clearOf(box, inside)
 	if (!grew && fitsWhere(wanted)) {
@@ -83,40 +86,41 @@ export function fitInFrame(agent: TldrawAgent, id: TLShapeId, chrome: number): {
 		.map((s) => editor.getShapePageBounds(s))
 		.filter((b): b is Box => !!b)
 	const gap = 48
-	// Each side of the frame, sliding along it and stepping away from it. The
-	// left of the board is the user's own space (docs/design.md), so it comes last.
-	const candidates: { box: Box; cost: number }[] = []
-	for (let out = 0; out <= 600; out += 40) {
-		for (let k = -10; k <= 30; k++) {
-			const slideY = frameBounds.minY + k * 20
-			const slideX = frameBounds.minX + k * 20
-			candidates.push(
-				{ box: new Box(frameBounds.maxX + gap + out, slideY, w, h), cost: 0 },
-				{ box: new Box(slideX, frameBounds.maxY + gap + out, w, h), cost: 0 },
-				{ box: new Box(slideX, frameBounds.minY - gap - h - out, w, h), cost: 0 },
-				{ box: new Box(frameBounds.minX - gap - w - out, slideY, w, h), cost: 600 }
-			)
-		}
-	}
-	// Distance from the frame, a little more for a spot off to the side of where
-	// the visual was meant to go, so it lands as close to its subject as it can.
 	const gapTo = (box: Box) =>
 		Math.hypot(
 			Math.max(frameBounds.minX - box.maxX, box.minX - frameBounds.maxX, 0),
 			Math.max(frameBounds.minY - box.maxY, box.minY - frameBounds.maxY, 0)
 		)
-	const outside = candidates
-		.filter(({ box }) => clearOf(box, page))
-		// The leader must not cross anything on its way to the frame.
-		.filter(({ box }) => {
-			const { start, end } = leaderEnds(box, frameBounds)
-			return page.every((o) => o === frameBounds || !segmentHits(start, end, o))
-		})
-		.map(({ box, cost }) => ({ box, d: cost + gapTo(box) + 0.25 * Math.hypot(box.midX - bounds.midX, box.midY - bounds.midY) }))
-		.sort((a, b) => a.d - b.d)[0]
-	if (!outside) return null
-	place(editor, shape, outside.box, pageId, true)
-	drawLeader(editor, id, outside.box, frameBounds)
+	// Each side of the frame, sliding along it and stepping away from it. The
+	// left of the board is the user's own space (docs/design.md), so it comes last.
+	let outsideBest: { box: Box; d: number } | null = null
+	for (let out = 0; out <= 600; out += 40) {
+		// Lower bound on d for all non-left candidates at or beyond this step.
+		if (outsideBest && gap + out >= outsideBest.d) break
+		for (let k = -10; k <= 30; k++) {
+			const slideY = frameBounds.minY + k * 20
+			const slideX = frameBounds.minX + k * 20
+			const candidates = [
+				{ box: new Box(frameBounds.maxX + gap + out, slideY, w, h), cost: 0 },
+				{ box: new Box(slideX, frameBounds.maxY + gap + out, w, h), cost: 0 },
+				{ box: new Box(slideX, frameBounds.minY - gap - h - out, w, h), cost: 0 },
+				{ box: new Box(frameBounds.minX - gap - w - out, slideY, w, h), cost: 600 },
+			]
+			for (const { box, cost } of candidates) {
+				const lowerBound = cost + gapTo(box)
+				if (outsideBest && lowerBound >= outsideBest.d) continue
+				const d = lowerBound + 0.25 * Math.hypot(box.midX - bounds.midX, box.midY - bounds.midY)
+				if (outsideBest && d >= outsideBest.d) continue
+				if (!clearOf(box, page)) continue
+				const { start, end } = leaderEnds(box, frameBounds)
+				if (!page.every((o) => o === frameBounds || !segmentHits(start, end, o))) continue
+				outsideBest = { box, d }
+			}
+		}
+	}
+	if (!outsideBest) return null
+	place(editor, shape, outsideBest.box, pageId, true)
+	drawLeader(editor, id, outsideBest.box, frameBounds)
 	return { w, h }
 }
 
@@ -164,13 +168,29 @@ function leaderEnds(box: Box, frame: Box) {
 	return { start, end }
 }
 
-/** Whether a straight segment passes through a box, sampled finely enough for a board. */
+/** Whether the open interior of segment `a` -> `b` intersects axis-aligned `box`. */
 function segmentHits(a: { x: number; y: number }, b: { x: number; y: number }, box: Box) {
-	for (let i = 1; i < 40; i++) {
-		const t = i / 40
-		if (box.containsPoint({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t })) return true
+	const dx = b.x - a.x
+	const dy = b.y - a.y
+	let tMin = 0
+	let tMax = 1
+	const clip = (p: number, q: number): boolean => {
+		if (Math.abs(p) < 1e-9) return q >= 0
+		const r = q / p
+		if (p < 0) {
+			if (r > tMax) return false
+			if (r > tMin) tMin = r
+		} else {
+			if (r < tMin) return false
+			if (r < tMax) tMax = r
+		}
+		return true
 	}
-	return false
+	if (!clip(-dx, a.x - box.minX)) return false
+	if (!clip(dx, box.maxX - a.x)) return false
+	if (!clip(-dy, a.y - box.minY)) return false
+	if (!clip(dy, box.maxY - a.y)) return false
+	return tMin <= tMax && tMax > 1e-4 && tMin < 1 - 1e-4
 }
 
 /** A short dotted line from the visual's nearest side to the frame's edge. */

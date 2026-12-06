@@ -1,9 +1,16 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+@import url('@fontsource-variable/geist');
+@import url('@fontsource-variable/geist-mono');
 @import url('tldraw/tldraw.css');
 @import url('@fontsource-variable/source-serif-4/standard.css');
 /* The real italic, for questions and placeholders, instead of a slanted roman. */
 @import url('@fontsource-variable/source-serif-4/standard-italic.css');
 @import url('./theme/paper.css');
+
+:root {
+	--font-sans: 'Geist Variable', 'Geist', -apple-system, BlinkMacSystemFont, sans-serif;
+	--font-mono: 'Geist Mono Variable', 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+	font-feature-settings: 'liga' 1, 'calt' 1;
+}
 
 * {
 	box-sizing: border-box;
@@ -11,7 +18,8 @@
 }
 
 body {
-	font-family: 'Inter', sans-serif;
+	font-family: var(--font-sans);
+	-webkit-font-smoothing: antialiased;
 }
 
 .tldraw-agent-container {
@@ -36,8 +44,8 @@ body {
 /* Chat Panel */
 
 .chat-panel.tl-theme__light {
-	--tl-color-text-2: hsl(0, 0%, 55%);
-	--tl-color-primary-hover: hsl(214, 84%, 58%);
+	--tl-color-text-2: #4d4d4d;
+	--tl-color-primary-hover: #005fcc;
 }
 
 .chat-panel.tl-theme__dark {
@@ -46,16 +54,16 @@ body {
 }
 
 .chat-panel {
+	position: relative;
 	display: flex;
 	flex-direction: column;
 	height: 100vh;
-	font-size: 14px;
 	background-color: var(--tl-color-panel);
 	border-left: 1px solid var(--tl-color-low);
 	color: var(--tl-color-text-1);
-	font-family: 'Inter', sans-serif;
+	font-family: var(--font-sans);
 	font-weight: 400;
-	font-size: 12px;
+	font-size: 13px;
 	line-height: 1.5;
 }
 
@@ -64,10 +72,6 @@ body {
 		height: 50vh;
 		width: 100vw;
 	}
-}
-
-.chat-panel {
-	position: relative;
 }
 
 .chat-panel * {
@@ -160,7 +164,7 @@ body {
 	border: none;
 	background-color: transparent;
 	color: var(--tl-color-text);
-	font-family: sans-serif;
+	font-family: var(--font-sans);
 	border-radius: 4px;
 	font-size: 12px;
 	outline: none;
@@ -296,7 +300,7 @@ body {
 	box-shadow: var(--tl-shadow-1);
 	color: var(--tl-color-text-1);
 	width: 100%;
-	font-family: 'Inter', sans-serif;
+	font-family: var(--font-sans);
 	font-weight: 400;
 	font-size: 12px;
 	padding: 8px;
@@ -341,7 +345,7 @@ body {
 	padding: 12px 0px;
 	margin: -12px 0px;
 	font-size: 12px;
-	font-family: 'Inter', sans-serif;
+	font-family: var(--font-sans);
 	font-weight: 400;
 	color: var(--tl-color-text-2);
 	background-color: transparent;
@@ -407,7 +411,7 @@ body {
 	align-items: flex-start;
 	gap: 4px;
 	font-size: 12px;
-	font-family: 'Inter', sans-serif;
+	font-family: var(--font-sans);
 	font-weight: 400;
 	color: var(--tl-color-text-2);
 }
@@ -477,7 +481,7 @@ body {
 	align-items: flex-start;
 	gap: 4px;
 	font-size: 12px;
-	font-family: 'Inter', sans-serif;
+	font-family: var(--font-sans);
 	font-weight: 400;
 }
 
@@ -502,7 +506,7 @@ body {
 	height: 16px;
 	color: var(--tl-color-text-2);
 	white-space: nowrap;
-	font-family: 'Inter', sans-serif;
+	font-family: var(--font-sans);
 	max-width: 100%;
 }
 

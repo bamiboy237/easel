@@ -3,7 +3,7 @@ import { isRestoringRecords } from '../agent/restoring'
 import 'mafs/core.css'
 import { useMemo } from 'react'
 import { Geometry2d, HTMLContainer, Rectangle2d, RecordProps, ShapeUtil, T, TLShape } from 'tldraw'
-import { compileExpression, CompiledExpression } from './math/expression'
+import { compileExpression, CompiledExpression, expressionNames } from './math/expression'
 import { describeParameters, ParameterSliders, parameterScope, ShapeParameter, shapeParameterValidator } from './math/parameters'
 
 export const GRAPH_TYPE = 'graph'
@@ -48,8 +48,8 @@ declare module 'tldraw' {
 
 export type GraphShape = TLShape<typeof GRAPH_TYPE>
 
-/** Each plotted function takes the next ink: charcoal, red pencil, blue, forest. */
-export const PLOT_INKS = ['#302F2A', '#AE3B2C', '#2F5D8C', '#344C41']
+/** Each plotted function takes the next ink: charcoal, red, blue, green. */
+export const PLOT_INKS = ['#171717', '#E5484D', '#0062D1', '#398E4A']
 
 /** The ink of a graph's curve. */
 export function curveInk(functions: GraphFunction[], i: number) {
@@ -92,30 +92,66 @@ function niceEnd(value: number, up: boolean) {
 export function checkGraph(props: GraphShapeProps): { key: string; text: string }[] {
 	const { xMin, xMax, yMin, yMax, parameters } = props
 	if (!(xMax > xMin) || !(yMax > yMin)) return []
-	const fns = props.functions.map((f) => {
+	if (props.functions.length === 0) {
+		return [
+			{
+				key: 'graph:no-functions',
+				text: 'the graph has no valid curves to plot; provide expressions of x and its parameter names',
+			},
+		]
+	}
+	const known = new Set(['x', ...parameters.map((p) => p.name)])
+	const fns: CompiledExpression[] = []
+	for (const f of props.functions) {
+		let fn: CompiledExpression
 		try {
-			return compileExpression(f.expression)
-		} catch {
-			return null
+			fn = compileExpression(f.expression)
+		} catch (error) {
+			return [
+				{
+					key: 'graph:bad-expression',
+					text: `could not parse curve "${f.expression}": ${error instanceof Error ? error.message : String(error)}`,
+				},
+			]
 		}
-	})
-	if (!fns.some(Boolean)) return []
+		const missing = expressionNames(f.expression).filter((name) => !known.has(name))
+		if (missing.length > 0) {
+			const available = ['x', ...parameters.map((p) => p.name)].join(', ')
+			return [
+				{
+					key: 'graph:unknown-var',
+					text: `curve "${f.expression}" uses undefined variable(s) ${missing.join(', ')} (available: ${available})`,
+				},
+			]
+		}
+		fns.push(fn)
+	}
 	// The curves as they are, and with each slider at its ends: the range must hold them all.
 	const base = parameterScope(parameters)
 	const scopes = [base, ...parameters.flatMap((p) => [{ ...base, [p.name]: p.min }, { ...base, [p.name]: p.max }])]
 	let lo = Infinity
 	let hi = -Infinity
-	for (const scope of scopes) {
+	let baseFiniteCount = 0
+	for (let sIdx = 0; sIdx < scopes.length; sIdx++) {
+		const scope = scopes[sIdx]
 		for (const fn of fns) {
-			if (!fn) continue
 			for (let i = 0; i <= 120; i++) {
 				const x = xMin + ((xMax - xMin) * i) / 120
 				const y = fn({ ...scope, x })
 				if (!Number.isFinite(y)) continue
+				if (sIdx === 0) baseFiniteCount++
 				lo = Math.min(lo, y)
 				hi = Math.max(hi, y)
 			}
 		}
+	}
+	if (baseFiniteCount === 0) {
+		return [
+			{
+				key: 'graph:empty-plot',
+				text: 'none of the curves produced finite values across this x range at the starting parameter values (check domain limits such as sqrt of a negative number or x range)',
+			},
+		]
 	}
 	if (!Number.isFinite(lo) || !Number.isFinite(hi)) return []
 	// Marked points must stay in view too.
@@ -143,12 +179,16 @@ export function checkGraph(props: GraphShapeProps): { key: string; text: string 
  * and further for long numbers, so they never run into each other.
  */
 export function gridStep(range: number, pixels: number, largest = 0, vertical = false): number {
-	const chars = Math.max(2, formatTick(largest || range, range / 10).length)
+	if (!Number.isFinite(range) || range <= 0) return 1
+	const safePixels = Number.isFinite(pixels) && pixels > 0 ? pixels : 100
+	const safeLargest = Number.isFinite(largest) ? largest : 0
+	const chars = Math.max(2, formatTick(safeLargest || range, range / 10).length)
 	// Numbers stacked up an axis need only their height and a gap; numbers side by side need their width.
 	const gap = vertical ? 36 : Math.max(60, chars * 8 + 20)
-	const raw = (range * gap) / Math.max(pixels, 1)
+	const raw = Math.max(1e-9, (range * gap) / safePixels)
 	const power = Math.pow(10, Math.floor(Math.log10(raw)))
-	return ([1, 2, 5, 10].map((m) => m * power).find((step) => step >= raw) ?? 10 * power)
+	const step = [1, 2, 5, 10].map((m) => m * power).find((s) => s >= raw) ?? 10 * power
+	return Number.isFinite(step) && step > 0 ? step : 1
 }
 
 /**
@@ -156,6 +196,7 @@ export function gridStep(range: number, pixels: number, largest = 0, vertical = 
  * exponent for very large or very small numbers, such as 1.5e7.
  */
 function formatTick(value: number, step: number): string {
+	if (!Number.isFinite(step) || step <= 0 || !Number.isFinite(value)) return ''
 	const rounded = Math.round(value / step) * step
 	if (rounded === 0) return '0'
 	if (Math.abs(rounded) >= 1e5 || step < 1e-3) {
@@ -249,16 +290,22 @@ function Graph({ shape }: { shape: GraphShape }) {
 	const plotHeight = Math.max(40, h - parametersHeight(parameters))
 	const yMin = viewYMin(shape.props.yMin, yMax, plotHeight)
 	const points = (shape.props.points ?? []).filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y))
+	const knownVars = useMemo(() => new Set(['x', ...parameters.map((p) => p.name)]), [parameters])
 	const compiled = useMemo(
 		() =>
 			functions.map((f) => {
 				try {
-					return { fn: compileExpression(f.expression), error: null as string | null }
+					const fn = compileExpression(f.expression)
+					const missing = expressionNames(f.expression).filter((name) => !knownVars.has(name))
+					if (missing.length > 0) {
+						return { fn: null as CompiledExpression | null, error: `Unknown variable: ${missing.join(', ')}` }
+					}
+					return { fn, error: null as string | null }
 				} catch (error) {
 					return { fn: null as CompiledExpression | null, error: error instanceof Error ? error.message : String(error) }
 				}
 			}),
-		[functions]
+		[functions, knownVars]
 	)
 	const scope = parameterScope(parameters)
 	const xStep = gridStep(xMax - xMin, w, Math.max(Math.abs(xMin), Math.abs(xMax)))
@@ -356,6 +403,21 @@ function onCurveTolerance(y: number) {
 	return Math.max(1e-6, Math.abs(y) * 0.05 + 0.05)
 }
 
+const keepCurveCache = new Map<string, CompiledExpression | null>()
+
+function compileCachedCurve(expression: string): CompiledExpression | null {
+	if (keepCurveCache.has(expression)) return keepCurveCache.get(expression) ?? null
+	let fn: CompiledExpression | null = null
+	try {
+		fn = compileExpression(expression)
+	} catch {
+		fn = null
+	}
+	if (keepCurveCache.size > 500) keepCurveCache.clear()
+	keepCurveCache.set(expression, fn)
+	return fn
+}
+
 /**
  * The marked points after a parameter change, with each point that was on a
  * curve moved to stay on it. Null when nothing moves: no parameter changed,
@@ -369,13 +431,7 @@ export function keepPointsOnCurves(prev: GraphShapeProps, next: GraphShapeProps)
 	const after = parameterScope(next.parameters)
 	if (Object.keys(after).every((k) => before[k] === after[k])) return null
 	if (prev.functions.length !== next.functions.length || prev.functions.some((f, i) => f.expression !== next.functions[i].expression)) return null
-	const fns = next.functions.map((f) => {
-		try {
-			return compileExpression(f.expression)
-		} catch {
-			return null
-		}
-	})
+	const fns = next.functions.map((f) => compileCachedCurve(f.expression))
 	let changed = false
 	const moved = points.map((p, i) => {
 		const old = prev.points?.[i]
@@ -520,7 +576,7 @@ export function graphLabels(input: {
 				const d = step === 0 ? 0 : (step % 2 ? 1 : -1) * Math.ceil(step / 2)
 				const x = Math.max(2, Math.min(w - bw - 2, cx + d * stepX))
 				const y = Math.max(2, Math.min(h - bh - 2, cy + (stepX ? 0 : d * bh * 0.6)))
-				const r = labelBox(text, size, x, y)
+				const r = { minX: x, minY: y, maxX: x + bw, maxY: y + bh }
 				if (clear(r)) return r
 			}
 		}
@@ -531,7 +587,7 @@ export function graphLabels(input: {
 			for (let x = 2; x + bw <= w - 2; x += 8) {
 				const d = Math.hypot(x - ax, y - ay)
 				if (best && d >= best.d) continue
-				const r = labelBox(text, size, x, y)
+				const r = { minX: x, minY: y, maxX: x + bw, maxY: y + bh }
 				if (clear(r)) best = { r, d }
 			}
 		}

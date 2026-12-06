@@ -2,48 +2,53 @@
 	"name": "easel",
 	"version": "0.0.0",
 	"private": true,
-	"homepage": "https://tldraw.dev",
+	"homepage": "https://github.com/bamiboy237/easel",
 	"license": "MIT",
 	"author": {
-		"name": "tldraw GB Ltd.",
-		"email": "hello@tldraw.com"
+		"name": "Guy-robert Bogning"
 	},
 	"type": "module",
+	"bin": {
+		"easel": "./bin/easel.mjs"
+	},
 	"scripts": {
+		"start": "node bin/easel.mjs",
+		"easel": "node bin/easel.mjs",
+		"setup": "node bin/easel.mjs setup",
+		"doctor": "node bin/easel.mjs doctor",
 		"build": "vite build",
 		"dev": "vite --host 127.0.0.1",
 		"preview": "vite preview",
+		"typecheck": "tsc --noEmit",
+		"test": "node --test-force-exit --import ./tests/register.mjs --test tests/*.test.ts",
 		"chatgpt": "node chatgpt/helper.ts",
 		"render": "node render/server.ts",
-		"check:controls": "node scripts/check-controls.mjs"
+		"check:controls": "node scripts/check-controls.mjs",
+		"check:e2e": "node scripts/check-e2e.mjs"
 	},
 	"dependencies": {
 		"@ai-sdk/anthropic": "^2.0.80",
 		"@ai-sdk/google": "^2.0.74",
+		"@ai-sdk/mistral": "^2.0.59",
 		"@ai-sdk/openai": "^2.0.106",
-		"@cloudflare/vite-plugin": "^1.29.1",
 		"@dagrejs/dagre": "^3.1.3",
-		"@fontsource-variable/newsreader": "^5.3.0",
+		"@fontsource-variable/geist": "^5.3.0",
+		"@fontsource-variable/geist-mono": "^5.3.0",
 		"@fontsource-variable/source-serif-4": "^5.3.1",
-		"@google/generative-ai": "^0.24.1",
-		"@tldraw/tlschema": "^5.6.0",
-		"@worker-tools/json-stream": "^0.1.0-pre.12",
 		"acorn": "^8.19.0",
 		"ai": "^5.0.194",
-		"best-effort-json-parser": "^1.1.3",
 		"d3-force": "^3.0.0",
 		"itty-router": "^5.0.18",
 		"katex": "^0.16.22",
-		"lucide-static": "^1.67.0",
 		"mafs": "^0.21.0",
 		"react": "^19.2.1",
 		"react-dom": "^19.2.1",
 		"react-markdown": "^10.1.0",
 		"tldraw": "^5.6.0",
-		"wrangler": "^4.75.0",
 		"zod": "^4.1.8"
 	},
 	"devDependencies": {
+		"@cloudflare/vite-plugin": "^1.29.1",
 		"@cloudflare/workers-types": "^5.20261103.1",
 		"@types/d3-force": "^3.0.10",
 		"@types/katex": "^0.16.8",
@@ -54,6 +59,7 @@
 		"jose": "^6.2.15",
 		"playwright": "1.63.0",
 		"typescript": "^5.8.3",
-		"vite": "^8.0.16"
+		"vite": "^8.0.16",
+		"wrangler": "^4.75.0"
 	}
 }

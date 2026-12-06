@@ -81,6 +81,12 @@ export interface EdgeRoute {
  * they close, and long edges route around the boxes in between.
  */
 export function layoutFlow(nodes: LayoutNode[], edges: LayoutEdge[]): Bends {
+	if (nodes.length === 0) return []
+	if (nodes.length === 1) {
+		nodes[0].x = 0
+		nodes[0].y = 0
+		return edges.map(() => 0)
+	}
 	const snake = layoutSnake(nodes, edges) ?? layoutLoop(nodes, edges)
 	if (snake) return snake
 	// A label on a slanting arrow is squeezed when the arrow is wider than tall and
@@ -783,14 +789,21 @@ function layoutColumns(nodes: LayoutNode[], edges: LayoutEdge[]) {
 	type Option = { bends: Bends; squeezed: boolean; fit: number; at: Point[]; cost: number; continued?: Set<number> }
 	let best: Option | null = null
 	// Whether a cut is clean: each part holds two steps or more, at most three
-	// arrows cross it, and every one goes on to the next part.
+	// arrows cross each cut, and every one goes on to the next part.
 	const clean = (cuts: number[]) => {
 		const part = partOf(cuts)
 		const count = cuts.length + 1
 		const sizes = Array.from({ length: count }, (_, k) => nodes.filter((n) => part.get(n.id) === k).length)
 		if (sizes.some((m) => m < 2)) return false
-		const across = edges.filter((e) => part.get(e.from) !== part.get(e.to))
-		return across.length <= 3 && across.every((e) => part.get(e.to)! === part.get(e.from)! + 1)
+		const perCut = new Array(cuts.length).fill(0)
+		for (const e of edges) {
+			const pf = part.get(e.from)!
+			const pt = part.get(e.to)!
+			if (pf === pt) continue
+			if (pt !== pf + 1) return false
+			if (++perCut[pf] > 3) return false
+		}
+		return true
 	}
 	const tryCuts = (cuts: number[], level: 'low' | 'high' | 'top') => {
 		const part = partOf(cuts)
@@ -940,9 +953,27 @@ function leadRun(nodes: LayoutNode[], edges: LayoutEdge[]) {
 }
 
 function isTree(nodes: LayoutNode[], edges: LayoutEdge[]) {
-	const into = new Map<string, number>()
-	for (const e of edges) into.set(e.to, (into.get(e.to) ?? 0) + 1)
-	return edges.length === nodes.length - 1 && [...into.values()].every((k) => k <= 1)
+	if (nodes.length === 0 || edges.length !== nodes.length - 1) return false
+	const into = new Map<string, number>(nodes.map((n) => [n.id, 0]))
+	const out = new Map<string, string[]>(nodes.map((n) => [n.id, []]))
+	for (const e of edges) {
+		if (!into.has(e.from) || !into.has(e.to)) return false
+		const count = into.get(e.to)! + 1
+		if (count > 1) return false
+		into.set(e.to, count)
+		out.get(e.from)!.push(e.to)
+	}
+	const roots = nodes.filter((n) => into.get(n.id) === 0)
+	if (roots.length !== 1) return false
+	const visited = new Set<string>()
+	const stack = [roots[0].id]
+	while (stack.length) {
+		const id = stack.pop()!
+		if (visited.has(id)) return false
+		visited.add(id)
+		for (const child of out.get(id)!) stack.push(child)
+	}
+	return visited.size === nodes.length
 }
 
 /** Where an edge's label puts its child: a "left" or "no" branch first, a "right" or "yes" branch last. */
@@ -1213,23 +1244,30 @@ function layoutFlowOnce(
  * Every start is fixed, so the same diagram always lays out the same way.
  */
 export function layoutMap(nodes: LayoutNode[], edges: LayoutEdge[], tries = MAP_TRIES): Bends {
+	if (nodes.length === 0) return []
+	if (nodes.length === 1) {
+		nodes[0].x = 0
+		nodes[0].y = 0
+		return edges.map(() => 0)
+	}
 	const tree = layoutTree(nodes, edges)
 	if (tree) return tree
-	let best: { score: number; centers: Map<string, Point>; bends: Bends } | null = null
+	let best: { score: number; rawScore: number; centers: Map<string, Point>; bends: Bends } | null = null
 	const starts: (() => Map<string, Point>)[] = []
 	const kinds: string[] = []
+	const stressGraph = buildStressGraph(nodes, edges)
 	// The main loop goes first and largest: pinned on a ring, with the rest of the
 	// map solved around it. Each loop long enough to carry the map is tried.
 	for (const cycle of mainCycles(nodes, edges)) {
 		const pins = ringPins(nodes, edges, cycle)
-		const pinned = runStress(nodes, edges, 0, pins)
+		const pinned = runStress(nodes, edges, 0, pins, stressGraph)
 		starts.push(() => pinned)
 		kinds.push('ring' + cycle.length)
 		starts.push(() => compact(pinned, nodes, edges, 0.85))
 		kinds.push('ring' + cycle.length + 'c')
 	}
 	for (let seed = 0; seed < Math.min(tries, STRESS_TRIES); seed++) {
-		const stress = runStress(nodes, edges, seed)
+		const stress = runStress(nodes, edges, seed, undefined, stressGraph)
 		starts.push(() => stress)
 		kinds.push('stress')
 		// Stress keeps every distance, so it draws roomier than a force layout; a
@@ -1276,10 +1314,15 @@ export function layoutMap(nodes: LayoutNode[], edges: LayoutEdge[], tries = MAP_
 		const bends = placeBends(placed, edges, centers, preferred)
 		// Layers from causes down to the outcome read in one direction, which a
 		// reader of a map of causes is looking for: worth more than one problem.
-		const score = scoreLayout(placed, edges, centers, bends) - (kinds[k] === 'layers-TB' ? 12 : 0)
-		if (!best || score < best.score) best = { score, centers, bends }
+		const rawScore = scoreLayout(placed, edges, centers, bends)
+		const score = rawScore - (kinds[k] === 'layers-TB' ? 12 : 0)
+		if (!best || score < best.score) best = { score, rawScore, centers, bends }
 	}
-	const { centers, bends } = untangle(nodes, edges, best!)
+	const { centers, bends } = untangle(nodes, edges, {
+		score: best!.rawScore,
+		centers: best!.centers,
+		bends: best!.bends,
+	})
 	const minX = Math.min(...nodes.map((n) => centers.get(n.id)!.x - n.w / 2))
 	const minY = Math.min(...nodes.map((n) => centers.get(n.id)!.y - n.h / 2))
 	for (const n of nodes) {
@@ -1288,6 +1331,8 @@ export function layoutMap(nodes: LayoutNode[], edges: LayoutEdge[], tries = MAP_
 	}
 	return bends
 }
+
+const MAX_SWAP_EVALS = 120
 
 /**
  * Take out crossings a layout left by swapping two boxes' places, keeping a
@@ -1307,26 +1352,42 @@ function untangle(
 	start: { score: number; centers: Map<string, Point>; bends: Bends }
 ): { score: number; centers: Map<string, Point>; bends: Bends } {
 	let best = start
-	if (!edges.some((_, i) => crossesAny(edges, best.centers, best.bends, i))) return best
+	const findCrossingNodes = (cur: { centers: Map<string, Point>; bends: Bends }) => {
+		const hit = new Set<string>()
+		edges.forEach((e, i) => {
+			if (crossesAny(edges, cur.centers, cur.bends, i)) {
+				hit.add(e.from)
+				hit.add(e.to)
+			}
+		})
+		return hit
+	}
+	let crossingNodes = findCrossingNodes(best)
+	if (crossingNodes.size === 0) return best
 	const evaluate = (centers: Map<string, Point>) => {
 		const placed = nodes.map((n) => ({ ...n, x: centers.get(n.id)!.x - n.w / 2, y: centers.get(n.id)!.y - n.h / 2 }))
 		const bends = placeBends(placed, edges, centers, edges.map(() => 0))
 		return { score: scoreLayout(placed, edges, centers, bends), centers, bends }
 	}
-	for (let pass = 0; pass < 2; pass++) {
+	let evals = 0
+	for (let pass = 0; pass < 2 && evals < MAX_SWAP_EVALS; pass++) {
 		let improved = false
-		for (let i = 0; i < nodes.length; i++) {
-			for (let j = i + 1; j < nodes.length; j++) {
+		for (let i = 0; i < nodes.length && evals < MAX_SWAP_EVALS; i++) {
+			for (let j = i + 1; j < nodes.length && evals < MAX_SWAP_EVALS; j++) {
 				const a = nodes[i]
 				const b = nodes[j]
+				if (!crossingNodes.has(a.id) && !crossingNodes.has(b.id)) continue
 				if (Math.abs(a.w - b.w) > 60 || Math.abs(a.h - b.h) > 30) continue
 				const centers = new Map(best.centers)
 				centers.set(a.id, best.centers.get(b.id)!)
 				centers.set(b.id, best.centers.get(a.id)!)
+				evals++
 				const next = evaluate(centers)
 				if (next.score < best.score - 0.5) {
 					best = next
+					crossingNodes = findCrossingNodes(best)
 					improved = true
+					if (crossingNodes.size === 0) return best
 				}
 			}
 		}
@@ -1703,28 +1764,33 @@ function ringPins(nodes: LayoutNode[], edges: LayoutEdge[], cycle: string[]): Ma
  * Pinned nodes, such as a main loop on its ring, hold their places while the
  * rest settles around them.
  */
-function runStress(nodes: LayoutNode[], edges: LayoutEdge[], seed: number, pins?: Map<string, Point>): Map<string, Point> {
-	type Body = { key: string; w: number; h: number; x: number; y: number }
-	const rand = random(seed + 101)
-	const bodies: Body[] = nodes.map((n) => ({ key: n.id, w: n.w, h: n.h, x: 0, y: 0 }))
-	const index = new Map(bodies.map((b, i) => [b.key, i]))
-	const reach = (b: Body) => Math.max(b.w, b.h) / 2
+interface StressGraph {
+	templates: { key: string; w: number; h: number }[]
+	links: [number, number, number][]
+	d: number[][]
+	index: Map<string, number>
+}
+
+function buildStressGraph(nodes: LayoutNode[], edges: LayoutEdge[]): StressGraph {
+	const templates = nodes.map((n) => ({ key: n.id, w: n.w, h: n.h }))
+	const index = new Map(templates.map((b, i) => [b.key, i]))
+	const reach = (b: { w: number; h: number }) => Math.max(b.w, b.h) / 2
 	const links: [number, number, number][] = []
 	edges.forEach((e, i) => {
 		const a = index.get(e.from)!
 		const b = index.get(e.to)!
 		if (e.labelW <= 0) {
-			links.push([a, b, reach(bodies[a]) + reach(bodies[b]) + 90])
+			links.push([a, b, reach(templates[a]) + reach(templates[b]) + 90])
 			return
 		}
-		const label: Body = { key: labelKey(i), w: e.labelW + LABEL_MARGIN * 2, h: e.labelH + LABEL_MARGIN, x: 0, y: 0 }
-		bodies.push(label)
-		const l = bodies.length - 1
+		const label = { key: labelKey(i), w: e.labelW + LABEL_MARGIN * 2, h: e.labelH + LABEL_MARGIN }
+		templates.push(label)
+		const l = templates.length - 1
 		index.set(label.key, l)
 		const half = label.w / 2 + LABEL_ARROW_ROOM / 2
-		links.push([a, l, reach(bodies[a]) + half], [l, b, half + reach(bodies[b])])
+		links.push([a, l, reach(templates[a]) + half], [l, b, half + reach(templates[b])])
 	})
-	const n = bodies.length
+	const n = templates.length
 	// Shortest paths (Floyd-Warshall; a board diagram has at most a few dozen bodies).
 	const d = Array.from({ length: n }, (_, i) => Array.from({ length: n }, (_, j) => (i === j ? 0 : Infinity)))
 	for (const [a, b, len] of links) {
@@ -1735,9 +1801,24 @@ function runStress(nodes: LayoutNode[], edges: LayoutEdge[], seed: number, pins?
 		for (let i = 0; i < n; i++)
 			for (let j = 0; j < n; j++) if (d[i][k] + d[k][j] < d[i][j]) d[i][j] = d[i][k] + d[k][j]
 	// Parts that are not connected sit a fixed distance apart.
-	const finite = d.flat().filter((v) => Number.isFinite(v))
-	const far = Math.max(...finite, 200) * 1.2
+	let maxFinite = 200
+	for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (Number.isFinite(d[i][j]) && d[i][j] > maxFinite) maxFinite = d[i][j]
+	const far = maxFinite * 1.2
 	for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (!Number.isFinite(d[i][j])) d[i][j] = far
+	return { templates, links, d, index }
+}
+
+function runStress(
+	nodes: LayoutNode[],
+	edges: LayoutEdge[],
+	seed: number,
+	pins?: Map<string, Point>,
+	sharedGraph?: StressGraph
+): Map<string, Point> {
+	const { templates, links, d, index } = sharedGraph ?? buildStressGraph(nodes, edges)
+	const rand = random(seed + 101)
+	const bodies = templates.map((t) => ({ ...t, x: 0, y: 0 }))
+	const n = bodies.length
 	// Start: nodes on a circle (or scattered), labels between their ends.
 	const spread = 160 * Math.sqrt(nodes.length)
 	nodes.forEach((_, i) => {
@@ -1958,7 +2039,11 @@ function polylinesCross(p: Point[], q: Point[]) {
 
 function segmentsCross(a: Point, b: Point, c: Point, d: Point) {
 	const o = (p: Point, q: Point, r: Point) => Math.sign((q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x))
-	return o(a, b, c) !== o(a, b, d) && o(c, d, a) !== o(c, d, b) && o(a, b, c) !== 0 && o(c, d, a) !== 0
+	const o1 = o(a, b, c)
+	const o2 = o(a, b, d)
+	const o3 = o(c, d, a)
+	const o4 = o(c, d, b)
+	return o1 !== 0 && o2 !== 0 && o3 !== 0 && o4 !== 0 && o1 !== o2 && o3 !== o4
 }
 
 /**
@@ -2055,10 +2140,15 @@ function placeBends(nodes: LayoutNode[], edges: LayoutEdge[], centers: Map<strin
 	const placedLabels: Rect[] = []
 	const placedArcs: Point[][] = []
 	const bends: Bends = edges.map(() => 0)
+	if (preferred.routes) bends.routes = [...preferred.routes]
 	const order = edges
 		.map((e, i) => ({ i, len: Math.hypot(centers.get(e.to)!.x - centers.get(e.from)!.x, centers.get(e.to)!.y - centers.get(e.from)!.y) }))
 		.sort((p, q) => (edges[q.i].labelW > 0 ? 1 : 0) - (edges[p.i].labelW > 0 ? 1 : 0) || p.len - q.len)
 	for (const { i, len } of order) {
+		if (preferred.routes?.[i]) {
+			bends[i] = 0
+			continue
+		}
 		const e = edges[i]
 		const a = centers.get(e.from)!
 		const b = centers.get(e.to)!

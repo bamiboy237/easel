@@ -21,8 +21,8 @@ const GROUP_COLORS: TLDefaultColorStyle[] = ['blue', 'red', 'green', 'violet', '
 
 /** Sides with an ink of their own by long convention, such as the Cold War's red and blue. */
 const CONVENTIONAL: [RegExp, TLDefaultColorStyle][] = [
-	[/\b(ussr|soviets?|soviet union|russia|communists?)\b/i, 'red'],
-	[/\b(us|usa|u\.s\.|united states|americans?|nato|union)\b/i, 'blue'],
+	[/\b(?:ussr|soviets?|soviet union|russia|communists?)\b/i, 'red'],
+	[/\b(?:us|usa|united states|americans?|nato|union)\b|\bu\.s\.(?!\w)/i, 'blue'],
 ]
 
 /**
@@ -59,8 +59,9 @@ const NOTE_GAP = 4
 
 /** A date: a year, with a month and day before it when given, such as "Apr 1961" or "12 April 1961". */
 const MONTH = '(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\.?'
-/** A date or a span, such as "Apr 1961", "12 April 1961", "May–Jun 1940", or "Dec 1944–Jan 1945". */
-const DATE = `(?:c\\.\\s*)?(?:${MONTH}\\s*[–-]\\s*)?(?:(?:\\d{1,2}\\s+)?${MONTH}\\s+(?:\\d{1,2},?\\s+)?)?\\d{3,4}(?:\\s*[–-]\\s*(?:${MONTH}\\s+)?\\d{2,4})?(?:\\s*(?:bce?|ce|ad))?`
+const ERA = '(?:bce?|ce|ad)'
+/** A date or a span, such as "Apr 1961", "44 BCE", "12000 BCE", "1939–45", or "Dec 1944–Jan 1945". */
+const DATE = `(?:c\\.\\s*)?(?:(?:${MONTH}\\s*[–-]\\s*)?(?:(?:\\d{1,2}\\s+)?${MONTH}\\s+(?:\\d{1,2},?\\s+)?)?\\d{1,6}(?:\\s*[–-]\\s*(?:${MONTH}\\s+)?\\d{1,6})?\\s*${ERA}\\b|(?:${MONTH}\\s*[–-]\\s*)?(?:\\d{1,2}\\s+)?${MONTH}\\s+(?:\\d{1,2},?\\s+)?\\d{1,6}(?:\\s*[–-]\\s*(?:${MONTH}\\s+)?\\d{1,6})?|\\d{3,6}(?:\\s*[–-]\\s*\\d{1,6})?)`
 /** A date at the start of a label, such as "1957: Sputnik 1" or "12 April 1961 · Gagarin". */
 const LEADING_DATE = new RegExp(`^\\s*(${DATE})\\s*[:·—–|-]\\s*`, 'i')
 /** A first line that is only a date, and maybe a side: "1957 · USSR". */
@@ -82,19 +83,29 @@ export function isDatedChain(labels: string[], edges: { from: string; to: string
 }
 
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
+const DAY_BEFORE_MONTH = new RegExp(`\\b(\\d{1,2})\\s+${MONTH}`, 'i')
+const DAY_AFTER_MONTH = new RegExp(`${MONTH}\\s+(\\d{1,2})\\b(?=\\s*,|\\s+\\d|\\s*${ERA}\\b|$)`, 'i')
 
 /** A sort key for a date: its year, then month and day when given. Null when there is no year. */
 function dateKey(date: string) {
-	const year = date.match(/\d{3,4}/)
-	if (!year) return null
-	let y = Number(year[0])
-	if (/\bbce?\b/i.test(date)) y = -y
-	// The first month named, by its place in the text: "Dec 1944–Jan 1945" starts in December.
+	if (!date) return null
+	const hasEra = new RegExp(`\\b${ERA}\\b`, 'i').test(date)
 	const at = MONTHS.map((m) => date.search(new RegExp(`\\b${m}`, 'i')))
 	const first = Math.min(...at.filter((i) => i >= 0))
 	const month = Number.isFinite(first) ? at.indexOf(first) : -1
-	const day = date.replace(year[0], '').match(/\b(\d{1,2})\b/)
-	return y * 10000 + (month >= 0 ? (month + 1) * 100 : 0) + (day ? Number(day[1]) : 0)
+	let day = 0
+	if (month >= 0) {
+		const before = date.match(DAY_BEFORE_MONTH)
+		const after = date.match(DAY_AFTER_MONTH)
+		const d = Number(before?.[1] ?? after?.[1] ?? 0)
+		if (d >= 1 && d <= 31) day = d
+	}
+	const stripped = month >= 0 ? date.replace(DAY_BEFORE_MONTH, ' ').replace(DAY_AFTER_MONTH, ' ') : date
+	const yearMatch = stripped.match(/\b(\d{3,6})\b/) ?? (hasEra || month >= 0 ? stripped.match(/\b(\d{1,6})\b/) : null)
+	if (!yearMatch) return null
+	let y = Number(yearMatch[1])
+	if (/\bbce?\b/i.test(date)) y = -y
+	return y * 10000 + (month >= 0 ? (month + 1) * 100 : 0) + day
 }
 
 /** Each event's date and text: an explicit date, or one split off the front of its label. */

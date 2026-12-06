@@ -10,6 +10,7 @@ import { CreateAction } from '../../shared/schema/AgentActionSchemas'
 import { Streaming } from '../../shared/types/Streaming'
 import { AgentHelpers } from '../AgentHelpers'
 import { AgentActionUtil, registerActionUtil } from './AgentActionUtil'
+import { sanitizeArrowShapeFields, syncArrowBindings } from './arrowHelpers'
 
 export const CreateActionUtil = registerActionUtil(
 	class CreateActionUtil extends AgentActionUtil<CreateAction> {
@@ -35,27 +36,7 @@ export const CreateActionUtil = registerActionUtil(
 
 			// If the shape is an arrow and complete, ensure the from and to IDs are real shapes
 			if (action.complete && shape._type === 'arrow') {
-				if (shape.fromId) {
-					shape.fromId = helpers.ensureShapeIdExists(shape.fromId)
-				}
-				if (shape.toId) {
-					shape.toId = helpers.ensureShapeIdExists(shape.toId)
-				}
-				if ('x1' in shape) {
-					shape.x1 = helpers.ensureValueIsNumber(shape.x1) ?? 0
-				}
-				if ('y1' in shape) {
-					shape.y1 = helpers.ensureValueIsNumber(shape.y1) ?? 0
-				}
-				if ('x2' in shape) {
-					shape.x2 = helpers.ensureValueIsNumber(shape.x2) ?? 0
-				}
-				if ('y2' in shape) {
-					shape.y2 = helpers.ensureValueIsNumber(shape.y2) ?? 0
-				}
-				if ('bend' in shape) {
-					shape.bend = helpers.ensureValueIsNumber(shape.bend) ?? 0
-				}
+				sanitizeArrowShapeFields(shape, helpers)
 			}
 
 			return action
@@ -92,19 +73,7 @@ export const CreateActionUtil = registerActionUtil(
 				if (settled) attachStepNotes(this.agent, settled.parentId, id)
 			} else if (result.shape.type === 'text' && result.shape.id) settleBlock(this.agent, result.shape.id)
 
-			// Handle arrow bindings if they exist
-			if (result.bindings) {
-				for (const binding of result.bindings) {
-					editor.createBinding({
-						type: binding.type,
-						fromId: binding.fromId,
-						toId: binding.toId,
-						props: binding.props,
-						meta: binding.meta,
-						// The agent's shapes only carry arrow bindings.
-					} as Parameters<typeof editor.createBinding>[0])
-				}
-			}
+			syncArrowBindings(editor, result.shape.id, result.bindings ?? undefined)
 		}
 	}
 )

@@ -15,6 +15,9 @@ export interface PersistedAppState {
 	agents: Record<string, PersistedAgentState>
 }
 
+const SAVE_DEBOUNCE_MS = 500
+const EMPTY_DIFF = { added: {}, updated: {}, removed: {} }
+
 /**
  * Manager for app-level state persistence.
  *
@@ -37,6 +40,8 @@ export class AgentAppPersistenceManager extends BaseAgentAppManager {
 	 * Cleanup functions for per-agent state watchers, keyed by agent ID.
 	 */
 	private agentWatcherCleanupFns = new Map<string, () => void>()
+	private saveTimer: ReturnType<typeof setTimeout> | null = null
+	private pageHideCleanup: (() => void) | null = null
 
 	/**
 	 * Check if state is currently being loaded.
@@ -54,7 +59,13 @@ export class AgentAppPersistenceManager extends BaseAgentAppManager {
 		return {
 			agents: agents.reduce(
 				(acc, agent) => {
-					acc[agent.id] = agent.serializeState()
+					const serialized = agent.serializeState()
+					acc[agent.id] = {
+						...serialized,
+						chatHistory: serialized.chatHistory?.map((item) =>
+							item.type === 'action' ? { ...item, diff: EMPTY_DIFF } : item
+						),
+					}
 					return acc
 				},
 				{} as Record<string, PersistedAgentState>
@@ -129,9 +140,21 @@ export class AgentAppPersistenceManager extends BaseAgentAppManager {
 
 			// Save when agent list changes (if not loading)
 			if (!this.isLoadingState) {
-				this.saveState()
+				this.scheduleSave()
 			}
 		})
+
+		if (typeof window !== 'undefined' && !this.pageHideCleanup) {
+			const flushNow = () => {
+				if (this.saveTimer) {
+					clearTimeout(this.saveTimer)
+					this.saveTimer = null
+					this.saveState()
+				}
+			}
+			window.addEventListener('pagehide', flushNow)
+			this.pageHideCleanup = () => window.removeEventListener('pagehide', flushNow)
+		}
 	}
 
 	/**
@@ -149,9 +172,17 @@ export class AgentAppPersistenceManager extends BaseAgentAppManager {
 
 			// Save if not currently loading
 			if (!this.isLoadingState) {
-				this.saveState()
+				this.scheduleSave()
 			}
 		})
+	}
+
+	private scheduleSave() {
+		if (this.saveTimer) clearTimeout(this.saveTimer)
+		this.saveTimer = setTimeout(() => {
+			this.saveTimer = null
+			if (!this.isLoadingState) this.saveState()
+		}, SAVE_DEBOUNCE_MS)
 	}
 
 	/**
@@ -171,6 +202,14 @@ export class AgentAppPersistenceManager extends BaseAgentAppManager {
 	 * Stop auto-saving and clean up watchers.
 	 */
 	stopAutoSave() {
+		if (this.saveTimer) {
+			clearTimeout(this.saveTimer)
+			this.saveTimer = null
+		}
+		if (this.pageHideCleanup) {
+			this.pageHideCleanup()
+			this.pageHideCleanup = null
+		}
 		if (this.agentsListCleanup) {
 			this.agentsListCleanup()
 			this.agentsListCleanup = null
@@ -199,6 +238,11 @@ export class AgentAppPersistenceManager extends BaseAgentAppManager {
 
 	// --- Helper methods ---
 
+	private storageKey(key: string): string {
+		const prefix = this.app.boardId === 'default' ? STORAGE_PREFIX : `${STORAGE_PREFIX}:${this.app.boardId}`
+		return `${prefix}:${key}`
+	}
+
 	/**
 	 * Load a value from localStorage.
 	 */
@@ -207,7 +251,7 @@ export class AgentAppPersistenceManager extends BaseAgentAppManager {
 		if (!localStorage) return null
 
 		try {
-			const fullKey = `${STORAGE_PREFIX}:${key}`
+			const fullKey = this.storageKey(key)
 			const stored = localStorage.getItem(fullKey)
 			if (stored) {
 				return JSON.parse(stored) as T
@@ -227,7 +271,7 @@ export class AgentAppPersistenceManager extends BaseAgentAppManager {
 		if (!localStorage) return
 
 		try {
-			const fullKey = `${STORAGE_PREFIX}:${key}`
+			const fullKey = this.storageKey(key)
 			localStorage.setItem(fullKey, JSON.stringify(value))
 		} catch {
 			console.warn(`Couldn't save ${key} to localStorage`)

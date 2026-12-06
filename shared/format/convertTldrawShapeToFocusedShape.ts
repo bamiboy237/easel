@@ -18,7 +18,7 @@ import {
 } from 'tldraw'
 import { SimpleShapeId } from '../types/ids-schema'
 import { convertTldrawFillToFocusedFill } from './FocusedFill'
-import { convertTldrawFontSizeAndScaleToFocusedFontSize } from './FocusedFontSize'
+import { convertTldrawFontSizeAndScaleToFocusedFontSize } from './convertFocusedFontSize'
 import { FocusedGeoShapeType } from './FocusedGeoShapeType'
 import {
 	FocusedArrowShape,
@@ -190,26 +190,26 @@ function convertGeoShapeToFocused(editor: Editor, shape: TLGeoShape): FocusedGeo
 function convertLineShapeToFocused(editor: Editor, shape: TLLineShape): FocusedLineShape {
 	const bounds = getSimpleBounds(editor, shape)
 	const points = Object.values(shape.props.points).sort((a, b) => a.index.localeCompare(b.index))
+	const p0 = points[0] ?? { x: 0, y: 0 }
+	const p1 = points[points.length - 1] ?? p0
 	return {
 		_type: 'line',
 		color: shape.props.color,
 		note: (shape.meta.note as string) ?? '',
 		shapeId: convertTldrawIdToSimpleId(shape.id),
-		x1: points[0].x + bounds.x,
-		x2: points[1].x + bounds.x,
-		y1: points[0].y + bounds.y,
-		y2: points[1].y + bounds.y,
+		x1: p0.x + bounds.x,
+		x2: p1.x + bounds.x,
+		y1: p0.y + bounds.y,
+		y2: p1.y + bounds.y,
 	}
 }
 
 function convertArrowShapeToFocused(editor: Editor, shape: TLArrowShape): FocusedArrowShape {
 	const bounds = getSimpleBounds(editor, shape)
-	const bindings = editor.store.query.records('binding').get()
-	const arrowBindings = bindings.filter(
-		(b) => b.type === 'arrow' && b.fromId === shape.id
-	) as TLArrowBinding[]
+	const arrowBindings = editor.getBindingsFromShape(shape, 'arrow')
 	const startBinding = arrowBindings.find((b) => b.props.terminal === 'start')
 	const endBinding = arrowBindings.find((b) => b.props.terminal === 'end')
+	const text = editor.getShapeUtil(shape).getText(shape)
 
 	return {
 		_type: 'arrow',
@@ -218,7 +218,7 @@ function convertArrowShapeToFocused(editor: Editor, shape: TLArrowShape): Focuse
 		fromId: startBinding ? convertTldrawIdToSimpleId(startBinding.toId) : null,
 		note: (shape.meta.note as string) ?? '',
 		shapeId: convertTldrawIdToSimpleId(shape.id),
-		text: (shape.meta.text as string) ?? '',
+		text: text ?? '',
 		toId: endBinding ? convertTldrawIdToSimpleId(endBinding.toId) : null,
 		x1: shape.props.start.x + bounds.x,
 		x2: shape.props.end.x + bounds.x,

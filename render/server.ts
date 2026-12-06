@@ -340,6 +340,8 @@ function relative(root: string, path: string) {
 	return path.slice(root.length + 1)
 }
 
+const activeFfmpeg = new Set<ChildProcess>()
+
 /** One runner process, in its own process group, reporting into the job. Resolves with its done event, or null. */
 async function runPart(job: Job, dir: string, onDrawn: (event: { frame: string | null }) => void): Promise<DoneEvent | null> {
 	// Only what Manim needs: no proxies, no keys, nothing from this process.
@@ -401,7 +403,23 @@ async function runPart(job: Job, dir: string, onDrawn: (event: { frame: string |
 	child.stderr!.on('data', (chunk: string) => {
 		job.stderr = (job.stderr + chunk).slice(-4000)
 	})
-	await new Promise<void>((resolveExit) => child.on('close', () => resolveExit()))
+	await new Promise<void>((resolveExit) => {
+		let finished = false
+		const settle = () => {
+			if (finished) return
+			finished = true
+			resolveExit()
+		}
+		child.on('error', (err) => {
+			if (!job.error) job.error = err.message
+			if (job.status === 'running') {
+				job.status = 'failed'
+				kill(job)
+			}
+			settle()
+		})
+		child.on('close', settle)
+	})
 	job.children = job.children.filter((c) => c !== child)
 	return done
 }
@@ -436,13 +454,23 @@ async function joinParts(job: Job, dirs: string[], parts: DoneEvent[]): Promise<
 function ffmpeg(args: string[]) {
 	return new Promise<void>((resolveRun, reject) => {
 		const child = spawn('ffmpeg', args, { stdio: 'ignore' })
-		const timer = setTimeout(() => child.kill('SIGKILL'), 60000)
-		child.on('close', (code) => {
+		activeFfmpeg.add(child)
+		const timer = setTimeout(() => {
+			try { child.kill('SIGKILL') } catch {}
+		}, 60000)
+		const cleanup = () => {
 			clearTimeout(timer)
+			activeFfmpeg.delete(child)
+		}
+		child.on('close', (code) => {
+			cleanup()
 			if (code === 0) resolveRun()
 			else reject(new Error('ffmpeg could not join the video.'))
 		})
-		child.on('error', reject)
+		child.on('error', (err) => {
+			cleanup()
+			reject(err)
+		})
 	})
 }
 
@@ -462,38 +490,44 @@ async function store(job: Job, done: DoneEvent) {
 	if (!video && job.quality !== 'sketch') throw new Error('The render made no video.')
 	const target = cacheDir(job.key)
 	const staging = `${target}.tmp-${job.id}`
-	await mkdir(join(staging, 'frames'), { recursive: true })
-	if (video) await copyFile(video, join(staging, 'video.mp4'))
-	const withFrames = done.steps.filter((s) => s.frame)
-	const picks = pickFrames(withFrames)
-	const frames: { name: string; time: number }[] = []
-	for (const [i, index] of picks.entries()) {
-		const step = withFrames[index]
-		const name = `${i}.png`
-		await copyFile(join(job.dir, step.frame!), join(staging, 'frames', name))
-		frames.push({ name, time: step.time })
+	try {
+		await mkdir(join(staging, 'frames'), { recursive: true })
+		if (video) await copyFile(video, join(staging, 'video.mp4'))
+		const withFrames = done.steps.filter((s) => s.frame)
+		const picks = pickFrames(withFrames)
+		const frames: { name: string; time: number }[] = []
+		for (const [i, index] of picks.entries()) {
+			const step = withFrames[index]
+			const name = `${i}.png`
+			await copyFile(join(job.dir, step.frame!), join(staging, 'frames', name))
+			frames.push({ name, time: step.time })
+		}
+		// The poster is the video's own last frame, or a sketch's last step.
+		if (video) await ffmpegFrame(join(staging, 'video.mp4'), -1, join(staging, 'poster.png'))
+		else if (withFrames.length) await copyFile(join(job.dir, withFrames.at(-1)!.frame!), join(staging, 'poster.png'))
+		const preset = QUALITIES[job.quality]
+		const meta: RenderMeta = {
+			key: job.key,
+			quality: job.quality,
+			scene: job.scene ?? '',
+			duration: done.duration,
+			width: preset.width,
+			height: preset.height,
+			frames,
+			layout: done.layout,
+			createdAt: new Date().toISOString(),
+			renderSeconds: done.seconds,
+		}
+		await writeFile(join(staging, 'meta.json'), JSON.stringify(meta, null, 1))
+		await writeFile(join(staging, 'scene.py'), job.source)
+		await rm(target, { recursive: true, force: true })
+		await rename(staging, target)
+		if (job.quality === 'sketch') void pruneOldSketches().catch(() => {})
+		return meta
+	} catch (error) {
+		await rm(staging, { recursive: true, force: true }).catch(() => {})
+		throw error
 	}
-	// The poster is the video's own last frame, or a sketch's last step.
-	if (video) await ffmpegFrame(join(staging, 'video.mp4'), -1, join(staging, 'poster.png'))
-	else if (withFrames.length) await copyFile(join(job.dir, withFrames.at(-1)!.frame!), join(staging, 'poster.png'))
-	const preset = QUALITIES[job.quality]
-	const meta: RenderMeta = {
-		key: job.key,
-		quality: job.quality,
-		scene: job.scene ?? '',
-		duration: done.duration,
-		width: preset.width,
-		height: preset.height,
-		frames,
-		layout: done.layout,
-		createdAt: new Date().toISOString(),
-		renderSeconds: done.seconds,
-	}
-	await writeFile(join(staging, 'meta.json'), JSON.stringify(meta, null, 1))
-	await writeFile(join(staging, 'scene.py'), job.source)
-	await rm(target, { recursive: true, force: true })
-	await rename(staging, target)
-	return meta
 }
 
 /** Up to four steps, spread through the animation, always ending on the last. */
@@ -529,17 +563,27 @@ function pickFrames(steps: { beat?: number; time: number }[]): number[] {
 function ffmpegFrame(video: string, time: number, out: string) {
 	const args =
 		time < 0
-			? ['-v', 'error', '-y', '-sseof', '-0.5', '-i', video, '-update', '1', out]
-			: ['-v', 'error', '-y', '-ss', time.toFixed(3), '-i', video, '-frames:v', '1', out]
+			? ['-v', 'error', '-y', '-sseof', '-0.5', '-i', video, '-update', '1', '-c:v', 'png', '-f', 'image2', out]
+			: ['-v', 'error', '-y', '-ss', time.toFixed(3), '-i', video, '-frames:v', '1', '-c:v', 'png', '-f', 'image2', out]
 	return new Promise<void>((resolveFrame, reject) => {
 		const child = spawn('ffmpeg', args, { stdio: 'ignore' })
-		const timer = setTimeout(() => child.kill('SIGKILL'), 15000)
-		child.on('close', (code) => {
+		activeFfmpeg.add(child)
+		const timer = setTimeout(() => {
+			try { child.kill('SIGKILL') } catch {}
+		}, 15000)
+		const cleanup = () => {
 			clearTimeout(timer)
+			activeFfmpeg.delete(child)
+		}
+		child.on('close', (code) => {
+			cleanup()
 			if (code === 0 && existsSync(out)) resolveFrame()
 			else reject(new Error('ffmpeg could not take a frame.'))
 		})
-		child.on('error', reject)
+		child.on('error', (err) => {
+			cleanup()
+			reject(err)
+		})
 	})
 }
 
@@ -641,11 +685,20 @@ async function readBody(req: IncomingMessage) {
 
 const TYPES: Record<string, string> = { '.mp4': 'video/mp4', '.png': 'image/png', '.json': 'application/json' }
 
-function serveFile(req: IncomingMessage, res: ServerResponse, path: string) {
+function serveFile(req: IncomingMessage, res: ServerResponse, path: string, cacheControl = 'public, max-age=31536000, immutable') {
 	if (!existsSync(path)) throw new HttpError(404, 'Not found.')
 	const size = statSync(path).size
 	const type = TYPES[path.slice(path.lastIndexOf('.'))] ?? 'application/octet-stream'
-	const headers: Record<string, string | number> = { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Cache-Control': 'public, max-age=31536000, immutable' }
+	const headers: Record<string, string | number> = { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Cache-Control': cacheControl }
+	const streamFile = (options?: { start: number; end: number }) => {
+		const stream = createReadStream(path, options)
+		stream.on('error', () => {
+			if (!res.headersSent) res.writeHead(500).end()
+			else res.destroy()
+		})
+		res.on('close', () => stream.destroy())
+		stream.pipe(res)
+	}
 	// Videos are read in ranges, so the board can seek.
 	const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '')
 	if (range) {
@@ -657,11 +710,33 @@ function serveFile(req: IncomingMessage, res: ServerResponse, path: string) {
 			return
 		}
 		res.writeHead(206, { ...headers, 'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': end - start + 1 })
-		createReadStream(path, { start, end }).pipe(res)
+		streamFile({ start, end })
 		return
 	}
 	res.writeHead(200, { ...headers, 'Content-Length': size })
-	createReadStream(path).pipe(res)
+	streamFile()
+}
+
+async function pruneOldSketches(maxSketches = 40) {
+	const entries = await readdir(RENDER_DIR, { withFileTypes: true })
+	const sketches: { path: string; mtimeMs: number }[] = []
+	for (const entry of entries) {
+		if (!entry.isDirectory() || entry.name === 'briefs' || entry.name.includes('.tmp-')) continue
+		const dir = join(RENDER_DIR, entry.name)
+		try {
+			const raw = await readFile(join(dir, 'meta.json'), 'utf8')
+			const meta = JSON.parse(raw) as Partial<RenderMeta>
+			if (meta.quality === 'sketch') {
+				const st = statSync(join(dir, 'meta.json'))
+				sketches.push({ path: dir, mtimeMs: st.mtimeMs })
+			}
+		} catch {}
+	}
+	if (sketches.length <= maxSketches) return
+	sketches.sort((a, b) => a.mtimeMs - b.mtimeMs)
+	for (const old of sketches.slice(0, sketches.length - maxSketches)) {
+		await rm(old.path, { recursive: true, force: true }).catch(() => {})
+	}
 }
 
 async function handle(req: IncomingMessage, res: ServerResponse) {
@@ -702,8 +777,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
 		if (req.method === 'GET' && match[2] === '/live') {
 			if (!job.liveFrame || job.status !== 'running') throw new HttpError(404, 'No frame yet.')
 			const file = join(job.dir, job.liveFrame)
-			res.setHeader('Cache-Control', 'no-store')
-			return serveFile(req, res, file)
+			return serveFile(req, res, file, 'no-store')
 		}
 		if (req.method === 'GET' && !match[2]) return send(res, 200, view(job))
 	}
@@ -717,7 +791,15 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
 		const out = join(dir, 'frames', `t${Math.round(t * 1000)}.png`)
 		if (!existsSync(out)) {
 			if (!existsSync(join(dir, 'video.mp4'))) throw new HttpError(404, 'Not found.')
-			await ffmpegFrame(join(dir, 'video.mp4'), t, out)
+			await mkdir(join(dir, 'frames'), { recursive: true })
+			const tmp = join(dir, 'frames', `t${Math.round(t * 1000)}.tmp-${randomBytes(4).toString('hex')}.png`)
+			try {
+				await ffmpegFrame(join(dir, 'video.mp4'), t, tmp)
+				await rename(tmp, out)
+			} catch (err) {
+				await rm(tmp, { force: true }).catch(() => {})
+				throw err
+			}
 		}
 		return serveFile(req, res, out)
 	}
@@ -727,6 +809,9 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
 async function cleanStaleJobFolders() {
 	await mkdir(JOBS_DIR, { recursive: true })
 	for (const name of await readdir(JOBS_DIR)) await rm(join(JOBS_DIR, name), { recursive: true, force: true })
+	for (const name of await readdir(RENDER_DIR)) {
+		if (name.includes('.tmp-')) await rm(join(RENDER_DIR, name), { recursive: true, force: true }).catch(() => {})
+	}
 }
 
 await mkdir(RENDER_DIR, { recursive: true })
@@ -745,6 +830,9 @@ createServer((req, res) => {
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
 	process.on(signal, () => {
 		for (const job of jobs.values()) if (job.status === 'running') kill(job)
+		for (const child of activeFfmpeg) {
+			try { child.kill('SIGKILL') } catch {}
+		}
 		process.exit(0)
 	})
 }

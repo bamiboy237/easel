@@ -19,7 +19,9 @@ export const UserActionHistoryPartUtil = registerPromptPartUtil(
 
 			// Get the action history and clear it so that we can start tracking changes for the next request
 			const diffs = agent.userAction.getHistory()
-			agent.userAction.clearHistory()
+			if (!helpers.speculative) {
+				agent.userAction.clearHistory()
+			}
 
 			const part: UserActionHistoryPart = {
 				type: 'userActionHistory',

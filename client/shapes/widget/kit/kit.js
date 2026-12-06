@@ -9,8 +9,8 @@
 	'use strict'
 	const SVG = 'http://www.w3.org/2000/svg'
 	const MINUS = '−'
-	const INKS = ['#302f2a', '#ae3b2c', '#2f5d8c', '#344c41']
-	const ACCENT = '#344c41'
+	const INKS = ['#171717', '#e5484d', '#0062d1', '#398e4a']
+	const ACCENT = '#0072f5'
 
 	const el = (tag, attrs, parent) => {
 		const node = document.createElementNS(SVG, tag)
@@ -214,25 +214,31 @@
 		function flushLabels() {
 			const jobs = queue
 			queue = []
-			for (const [px, py, text, o] of jobs) layoutLabel(px, py, text, o)
+			if (!jobs.length) return
+			const measured = jobs.map(([px, py, text, o]) => {
+				const size = o.size || 15
+				const patch = el('rect', { fill: 'var(--paper-card)', rx: 2 }, labelLayer)
+				const t = el('text', { 'font-size': size, fill: ink(o.color), 'font-style': o.italic === false ? 'normal' : 'italic', 'font-weight': o.bold ? 600 : 400 }, labelLayer)
+				// "proj_b a" writes b as a subscript.
+				const parts = minus(text).split(/_([A-Za-z0-9])/)
+				parts.forEach((part, i) => {
+					if (!part) return
+					const span = el('tspan', i % 2 ? { 'baseline-shift': 'sub', 'font-size': size * 0.72 } : {}, t)
+					span.textContent = part
+				})
+				return { px, py, text, o, size, patch, t }
+			})
+			// Single layout read pass across all labels.
+			const boxes = measured.map((m) => m.t.getBBox())
+			for (let i = 0; i < measured.length; i++) {
+				layoutLabel(measured[i], boxes[i])
+			}
 			// A tick number crowding a label would read as part of it, so it goes.
 			for (const t of ticks) {
 				if (placed.some((b) => t.x < b.x + b.w + 6 && t.x + t.w > b.x - 6 && t.y < b.y + b.h + 3 && t.y + t.h > b.y - 3)) t.node.remove()
 			}
 		}
-		function layoutLabel(px, py, text, o) {
-			const size = o.size || 15
-			// Each label sits on a small patch of paper, so a grid line or tick under it never cuts through the text.
-			const patch = el('rect', { fill: 'var(--paper-card)', rx: 2 }, labelLayer)
-			const t = el('text', { 'font-size': size, fill: ink(o.color), 'font-style': o.italic === false ? 'normal' : 'italic', 'font-weight': o.bold ? 600 : 400 }, labelLayer)
-			// "proj_b a" writes b as a subscript.
-			const parts = minus(text).split(/_([A-Za-z0-9])/)
-			parts.forEach((part, i) => {
-				if (!part) return
-				const span = el('tspan', i % 2 ? { 'baseline-shift': 'sub', 'font-size': size * 0.72 } : {}, t)
-				span.textContent = part
-			})
-			const bb = t.getBBox()
+		function layoutLabel({ px, py, text, o, size, patch, t }, bb) {
 			const w = bb.width || text.length * size * 0.5, h = bb.height || size * 1.2
 			const gap = o.gap ?? 6
 			const spots = []
@@ -282,13 +288,13 @@
 				const box = { x: Math.min(Math.max(2, px + dx), W - w - 2), y: Math.min(Math.max(2, py + dy - h * 0.78), H - h - 2), w, h }
 				chosen = [box.x - px, box.y - py + h * 0.78, box]
 			}
-			t.setAttribute('x', px + chosen[0])
-			t.setAttribute('y', py + chosen[1])
-			const tb = t.getBBox()
-			patch.setAttribute('x', tb.x - 2)
-			patch.setAttribute('y', tb.y)
-			patch.setAttribute('width', tb.width + 4)
-			patch.setAttribute('height', tb.height)
+			const fx = px + chosen[0], fy = py + chosen[1]
+			t.setAttribute('x', fx)
+			t.setAttribute('y', fy)
+			patch.setAttribute('x', bb.x + fx - 2)
+			patch.setAttribute('y', bb.y + fy)
+			patch.setAttribute('width', w + 4)
+			patch.setAttribute('height', h)
 			placed.push(chosen[2])
 			return t
 		}
@@ -393,14 +399,32 @@
 			/** y = f(x) across the view. */
 			fn(f, o = {}) {
 				const v = visible()
-				const pts = []
 				const n = o.samples || Math.max(60, Math.round(W / 2))
+				const spanY = Math.max(1e-9, v.yMax - v.yMin)
+				const lo = v.yMin - spanY, hi = v.yMax + spanY
+				const parts = []
+				let prevRaw = null
+				let open = false
 				for (let i = 0; i <= n; i++) {
 					const x = v.xMin + ((v.xMax - v.xMin) * i) / n
 					const y = f(x)
-					if (Number.isFinite(y)) pts.push([x, Math.max(v.yMin - 10, Math.min(v.yMax + 10, y))])
+					if (!Number.isFinite(y)) {
+						prevRaw = null
+						open = false
+						continue
+					}
+					const jump =
+						prevRaw !== null &&
+						Math.abs(y - prevRaw) > spanY * 1.5 &&
+						(y < lo || y > hi || prevRaw < lo || prevRaw > hi || (prevRaw < v.yMin && y > v.yMax) || (prevRaw > v.yMax && y < v.yMin))
+					if (jump) open = false
+					const cy = Math.max(lo, Math.min(hi, y))
+					parts.push(`${open ? 'L' : 'M'}${X(x)},${Y(cy)}`)
+					open = true
+					prevRaw = y
 				}
-				return g.path(pts, o)
+				if (!parts.length) return null
+				return el('path', { d: parts.join(' '), fill: o.fill || 'none', stroke: o.color === null ? 'none' : ink(o.color), 'stroke-width': o.width || 1.5, 'stroke-dasharray': o.dash ? (o.dash === true ? '5 4' : o.dash) : undefined, opacity: o.opacity, 'stroke-linejoin': 'round' }, drawLayer)
 			},
 			/**
 			 * The angle at `at` from direction d1 to direction d2 (the smaller one),
@@ -544,36 +568,29 @@
 				const dot = el('circle', { class: 'dot', r: 2.5 }, node)
 				if (o.color !== undefined) { ring.style.stroke = color; dot.style.fill = color }
 				const snap = o.snap ?? 0.1
+				const snapX = snap && typeof snap === 'object' ? (snap.x ?? 0.1) : snap
+				const snapY = snap && typeof snap === 'object' ? (snap.y ?? 0.1) : snap
 				const step = o.step ?? snap ?? 0.1
+				const stepX = step && typeof step === 'object' ? (step.x ?? 0.1) : (typeof step === 'number' ? step : 0.1)
+				const stepY = step && typeof step === 'object' ? (step.y ?? 0.1) : (typeof step === 'number' ? step : 0.1)
 				const clampTo = () => {
 					const v = visible()
-					const m = (o.margin ?? 12) / scale
-					return { xMin: v.xMin + m, xMax: v.xMax - m, yMin: v.yMin + m, yMax: v.yMax - m }
+					const pxMargin = o.margin ?? 12
+					const mx = pxMargin / (scaleX || 1), my = pxMargin / (scaleY || 1)
+					return { xMin: v.xMin + mx, xMax: v.xMax - mx, yMin: v.yMin + my, yMax: v.yMax - my }
 				}
 				const put = (x, y) => {
 					const b = clampTo()
 					x = Math.min(b.xMax, Math.max(b.xMin, x))
 					y = Math.min(b.yMax, Math.max(b.yMin, y))
-					if (snap) { x = Math.round(x / snap) * snap; y = Math.round(y / snap) * snap }
+					if (snapX) x = Math.round(x / snapX) * snapX
+					if (snapY) y = Math.round(y / snapY) * snapY
 					x = +x.toFixed(6); y = +y.toFixed(6)
 					if (Object.is(x, -0)) x = 0
 					if (Object.is(y, -0)) y = 0
 					o.set(x, y)
 				}
 				let grab = null
-				node.addEventListener('pointerdown', (e) => {
-					if (e.button !== 0) return
-					e.preventDefault()
-					node.focus({ preventScroll: true })
-					try { node.setPointerCapture(e.pointerId) } catch (err) {}
-					const r = svg.getBoundingClientRect()
-					const sx = W / r.width, sy = H / r.height
-					const [hx, hy] = P(o.get())
-					grab = { id: e.pointerId, dx: hx - (e.clientX - r.left) * sx, dy: hy - (e.clientY - r.top) * sy, sx, sy, r }
-					dragging++
-					node.classList.add('dragging')
-					o.start && o.start()
-				})
 				const move = (e) => {
 					if (!grab || e.pointerId !== grab.id) return
 					const px = (e.clientX - grab.r.left) * grab.sx + grab.dx
@@ -584,23 +601,37 @@
 				const end = (e) => {
 					if (!grab || (e && e.pointerId !== undefined && e.pointerId !== grab.id)) return
 					grab = null
+					window.removeEventListener('pointermove', move)
+					window.removeEventListener('pointerup', end)
+					window.removeEventListener('pointercancel', end)
 					dragging = Math.max(0, dragging - 1)
 					node.classList.remove('dragging')
 					o.end && o.end()
 					if (!dragging && pendingEnsure) { const p = pendingEnsure; pendingEnsure = null; api.ensure(p) }
 				}
-				node.addEventListener('pointermove', move)
-				window.addEventListener('pointermove', move)
-				node.addEventListener('pointerup', end)
-				window.addEventListener('pointerup', end)
-				node.addEventListener('pointercancel', end)
+				node.addEventListener('pointerdown', (e) => {
+					if (e.button !== 0 || grab) return
+					e.preventDefault()
+					node.focus({ preventScroll: true })
+					try { node.setPointerCapture(e.pointerId) } catch (err) {}
+					const r = svg.getBoundingClientRect()
+					const sx = r.width ? W / r.width : 1, sy = r.height ? H / r.height : 1
+					const [hx, hy] = P(o.get())
+					grab = { id: e.pointerId, dx: hx - (e.clientX - r.left) * sx, dy: hy - (e.clientY - r.top) * sy, sx, sy, r }
+					window.addEventListener('pointermove', move)
+					window.addEventListener('pointerup', end)
+					window.addEventListener('pointercancel', end)
+					dragging++
+					node.classList.add('dragging')
+					o.start && o.start()
+				})
 				node.addEventListener('keydown', (e) => {
 					const k = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key]
 					if (!k) return
 					e.preventDefault()
-					const s = step * (e.shiftKey ? 10 : 1)
+					const mult = e.shiftKey ? 10 : 1
 					const [x, y] = o.get()
-					put(x + k[0] * s, y + k[1] * s)
+					put(x + k[0] * stepX * mult, y + k[1] * stepY * mult)
 				})
 				const h = {
 					key,
@@ -620,7 +651,13 @@
 			},
 		}
 		measure()
-		if (typeof ResizeObserver === 'function') new ResizeObserver(() => api.render()).observe(host)
+		if (typeof ResizeObserver === 'function') {
+			const ro = new ResizeObserver(() => {
+				if (!host.isConnected) { ro.disconnect(); return }
+				api.render()
+			})
+			ro.observe(host)
+		}
 		madeIn(host, 'plot').set('plot', api)
 		return api
 	}

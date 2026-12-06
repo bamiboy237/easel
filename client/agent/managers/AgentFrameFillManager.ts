@@ -55,6 +55,13 @@ export class AgentFrameFillManager extends BaseAgentManager {
 		this.prefetched.clear()
 	}
 
+	override dispose(): void {
+		this.manual = null
+		this.$current.set(null)
+		this.reset()
+		super.dispose()
+	}
+
 	private setPending(frames: MapFrame[]) {
 		this.pending = frames
 		this.$queued.set(frames.map((f) => f.id))
@@ -82,16 +89,21 @@ export class AgentFrameFillManager extends BaseAgentManager {
 		const { editor } = this.agent
 		const frame = editor.getShape(id)
 		if (!frame || frame.meta.fill !== 'pending') return
-		this.agent.commands.execute(
-			'agent',
-			'part-filled',
-			() =>
-				editor.run(() => editor.updateShape({ id, type: frame.type, meta: { ...frame.meta, fill: 'done' } }), {
-					ignoreShapeLock: true,
-					history: 'ignore',
-				}),
-			{ baseRev: this.agent.commands.getRev(), ...this.agent.getPassIds() }
-		)
+		this.agent.setIsActingOnEditor(true)
+		try {
+			this.agent.commands.execute(
+				'agent',
+				'part-filled',
+				() =>
+					editor.run(() => editor.updateShape({ id, type: frame.type, meta: { ...frame.meta, fill: 'done' } }), {
+						ignoreShapeLock: true,
+						history: 'ignore',
+					}),
+				{ baseRev: this.agent.commands.getRev(), ...this.agent.getPassIds() }
+			)
+		} finally {
+			this.agent.setIsActingOnEditor(false)
+		}
 	}
 
 	/**
@@ -250,14 +262,14 @@ export class AgentFrameFillManager extends BaseAgentManager {
 			bounds: bounds.clone().expandBy(40),
 			source: 'self',
 		})
-		const helpers = new AgentHelpers(this.agent)
+		const helpers = new AgentHelpers(this.agent, { speculative: true })
 		const baseRev = this.agent.commands.getRev()
 		const controller = new AbortController()
 		// Claimed before the prompt is built, so a second call does not start another.
 		const entry = { message, helpers, baseRev, controller } as PrefetchedFill
 		this.prefetched.set(frame.id, entry)
 		try {
-			entry.prompt = await this.agent.preparePrompt(request, helpers)
+			entry.prompt = await this.agent.preparePrompt(request, helpers, { signal: controller.signal })
 		} catch {
 			this.prefetched.delete(frame.id)
 			return
@@ -291,26 +303,31 @@ export class AgentFrameFillManager extends BaseAgentManager {
 		}
 		if (moves.size === 0) return
 
-		const result = this.agent.commands.execute(
-			'agent',
-			'file-into-frame',
-			() => {
-				editor.run(
-					() => {
-						for (const [frameId, ids] of moves) editor.reparentShapes(ids, frameId)
-					},
-					{ ignoreShapeLock: true, history: 'ignore' }
-				)
-			},
-			{
-				baseRev: this.agent.getLastBaseRev(),
-				allowedShapeIds: this.agent.getAllowedShapeIds(),
-				userText: this.agent.getRequestUserText(),
-				...this.agent.getPassIds(),
+		this.agent.setIsActingOnEditor(true)
+		try {
+			const result = this.agent.commands.execute(
+				'agent',
+				'file-into-frame',
+				() => {
+					editor.run(
+						() => {
+							for (const [frameId, ids] of moves) editor.reparentShapes(ids, frameId)
+						},
+						{ ignoreShapeLock: true, history: 'ignore' }
+					)
+				},
+				{
+					baseRev: this.agent.getLastBaseRev(),
+					allowedShapeIds: this.agent.getAllowedShapeIds(),
+					userText: this.agent.getRequestUserText(),
+					...this.agent.getPassIds(),
+				}
+			)
+			if (result.status === 'rejected') {
+				this.agent.actions.reportRejectedCommand('file-into-frame', result)
 			}
-		)
-		if (result.status === 'rejected') {
-			this.agent.actions.reportRejectedCommand('file-into-frame', result)
+		} finally {
+			this.agent.setIsActingOnEditor(false)
 		}
 	}
 }

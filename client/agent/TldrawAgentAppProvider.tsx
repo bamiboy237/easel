@@ -1,6 +1,7 @@
 import { createContext, memo, ReactNode, useCallback, useContext, useEffect, useState } from 'react'
 import { useEditor, useToasts, useValue } from 'tldraw'
-import { isReferenceBoard } from '../components/ReferenceBoard'
+import { boardId, isReferenceBoard } from '../components/ReferenceBoard'
+import type { ServerModelConfig } from './managers/AgentModelNameManager'
 import { TldrawAgent } from './TldrawAgent'
 import { TldrawAgentApp } from './TldrawAgentApp'
 import { VoiceManager } from '../voice/VoiceManager'
@@ -88,7 +89,7 @@ export const TldrawAgentAppProvider = memo(function TldrawAgentAppProvider({
 
 	// Create the TldrawAgentApp instance
 	useEffect(() => {
-		const instance = new TldrawAgentApp(editor, { onError: handleError, persistBoard: !isReferenceBoard })
+		const instance = new TldrawAgentApp(editor, { onError: handleError, persistBoard: !isReferenceBoard, boardId })
 		instance.board?.load().catch((error) => handleError(error))
 
 		// Load persisted state first (this will create agents from persisted data)
@@ -109,10 +110,24 @@ export const TldrawAgentAppProvider = memo(function TldrawAgentAppProvider({
 		;(window as any).agentApp = instance
 		;(window as any).agent = defaultAgent
 		;(window as any).editor = editor
-		const voice = new VoiceManager(defaultAgent, { persist: !!instance.board })
+		const voice = new VoiceManager(defaultAgent, { boardId, persist: !!instance.board })
 		;(window as any).voice = voice
 
+		const configAbort = new AbortController()
+		void fetch('/config', { signal: configAbort.signal })
+			.then((res) => (res.ok ? (res.json() as Promise<ServerModelConfig>) : null))
+			.then((config) => {
+				if (!config || configAbort.signal.aborted) return
+				for (const agent of instance.agents.getAgents()) {
+					agent.modelName.applyServerConfig(config)
+				}
+			})
+			.catch(() => {
+				// Best effort: client falls back to DEFAULT_MODEL_NAME if /config is unavailable.
+			})
+
 		return () => {
+			configAbort.abort()
 			voice.dispose()
 			delete (window as any).voice
 			instance.dispose()

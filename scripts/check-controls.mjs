@@ -43,18 +43,18 @@ if (!baseUrl) {
 /** The spec's values, from docs/design.md (Controls). */
 const SPEC = {
 	tokens: {
-		'--paper-ink': '#1f1e1b',
-		'--paper-card': '#fffffd',
-		'--paper-accent': '#344c41',
-		'--paper-rule': '#e6e2d9',
-		'--paper-hover': '#f2f0eb',
-		'--paper-pressed': '#e7e4dc',
-		'--paper-viz-grid': '#efefed',
-		'--paper-viz-fill-dim': '#e0dfdd',
-		'--paper-viz-fill': '#d2d2d0',
-		'--paper-viz-line': '#bcbcb9',
-		'--paper-viz-line-strong': '#9a9a97',
-		'--paper-viz-data': '#747471',
+		'--paper-ink': '#171717',
+		'--paper-card': '#ffffff',
+		'--paper-accent': '#0072f5',
+		'--paper-rule': '#eaeaea',
+		'--paper-hover': '#f2f2f2',
+		'--paper-pressed': '#ebebeb',
+		'--paper-viz-grid': '#efefef',
+		'--paper-viz-fill-dim': '#dfdfdf',
+		'--paper-viz-fill': '#d1d1d1',
+		'--paper-viz-line': '#b9b9b9',
+		'--paper-viz-line-strong': '#979797',
+		'--paper-viz-data': '#6f6f6f',
 	},
 	/** The only translucent paints: ink at these alphas. */
 	borders: { '--paper-viz-border': 0.12, '--paper-viz-border-hover': 0.2, '--paper-viz-border-focus': 0.3 },
@@ -248,7 +248,8 @@ function installHelpers() {
 
 async function main() {
 	const { chromium } = loadPlaywright()
-	const browser = await chromium.launch()
+	const executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
+	const browser = await chromium.launch(executablePath ? { executablePath } : undefined)
 	const page = await browser.newPage({ viewport: { width: 1900, height: 1100 }, deviceScaleFactor: 1 })
 	const errors = []
 	page.on('pageerror', (e) => errors.push(e.message))
@@ -270,6 +271,7 @@ async function main() {
 		await checkProgress(page)
 		await probePanAndZoom(page)
 		await checkLoopOn(page)
+		check(errors.length === 0, 'the page threw no uncaught errors', errors.slice(0, 3).join('; '))
 	} catch (error) {
 		fail('the check ran to the end', String(error?.stack || error))
 	} finally {
@@ -681,7 +683,11 @@ async function checkDisabledAndSurfaces(page) {
 	const st = facts.status
 	check(st.bg.a === 1 && hairline.test(st.shadow) && parseFloat(st.radius) * 2 >= parseFloat(st.height), 'status pill: opaque card, ink hairline, fully rounded', `alpha ${st.bg.a}, ${st.radius} on ${st.height}`)
 	const a = facts.answer
-	check(a.bg.a === 1 && a.border === '1px' && a.radius === '22px', 'answer card: opaque card, 1 px rule, 22 px radius', `alpha ${a.bg.a}, ${a.border}, ${a.radius}`)
+	check(
+		a.bg.a === 1 && /0px 0px 0px 1px/.test(a.shadow) && a.radius === '16px',
+		'answer card: opaque card, 1 px shadow-border, 16 px radius',
+		`alpha ${a.bg.a}, ${a.shadow}, ${a.radius}`
+	)
 }
 
 /**

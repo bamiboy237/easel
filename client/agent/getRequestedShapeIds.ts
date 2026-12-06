@@ -45,14 +45,16 @@ export function getRequestedShapeIds(editor: Editor, request: AgentRequest): Set
 	if (request.source !== 'self') {
 		const text = [...request.agentMessages, ...request.userMessages].join('\n')
 		const lowerText = text.toLowerCase()
+		const hasMention = (haystack: string, needle: string) =>
+			new RegExp(`(?:^|[^\\w-])${escapeRegExp(needle)}(?:$|[^\\w-])`).test(haystack)
 		for (const shape of shapes) {
 			const shortId = shape.id.slice('shape:'.length)
-			if (new RegExp(`(^|[^\\w-])${escapeRegExp(shortId)}($|[^\\w-])`).test(text)) {
+			if (shortId && hasMention(text, shortId)) {
 				ids.add(shape.id)
 			}
 			if (shape.type === 'frame') {
 				const name = (shape.props as { name?: string }).name?.trim().toLowerCase()
-				if (name && name.length >= 3 && lowerText.includes(name)) ids.add(shape.id)
+				if (name && name.length >= 3 && hasMention(lowerText, name)) ids.add(shape.id)
 			}
 		}
 	}

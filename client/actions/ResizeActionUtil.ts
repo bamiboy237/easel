@@ -26,10 +26,16 @@ export const ResizeActionUtil = registerActionUtil(
 		override applyAction(action: Streaming<ResizeAction>, helpers: AgentHelpers) {
 			if (
 				!action.shapeIds ||
-				!action.scaleX ||
-				!action.scaleY ||
-				!action.originX ||
-				!action.originY
+				action.scaleX === undefined ||
+				action.scaleY === undefined ||
+				action.originX === undefined ||
+				action.originY === undefined ||
+				!Number.isFinite(action.scaleX) ||
+				!Number.isFinite(action.scaleY) ||
+				!Number.isFinite(action.originX) ||
+				!Number.isFinite(action.originY) ||
+				action.scaleX <= 0 ||
+				action.scaleY <= 0
 			) {
 				return
 			}

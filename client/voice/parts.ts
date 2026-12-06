@@ -124,6 +124,9 @@ function graphParts(shape: GraphShape): Part[] {
 	const { w, h, functions, parameters, xMin, xMax, yMax } = shape.props
 	const plotHeight = Math.max(40, h - parametersHeight(parameters))
 	const yMin = viewYMin(shape.props.yMin, yMax, plotHeight)
+	if (!Number.isFinite(xMax - xMin) || xMax <= xMin || !Number.isFinite(yMax - yMin) || yMax <= yMin) {
+		return sliderParts(parameters, h, w)
+	}
 	const px = (x: number) => ((x - xMin) / (xMax - xMin)) * w
 	const py = (y: number) => ((yMax - y) / (yMax - yMin)) * plotHeight
 	const scope = parameterScope(parameters)
@@ -170,6 +173,7 @@ function sceneParts(shape: SceneShape): Part[] {
 	const { w, h, xMin, xMax, yMin, yMax, objects } = shape.props
 	const plotHeight = Math.max(60, h - sceneChromeHeight(shape.props))
 	const unitsPerPixel = Math.max((xMax - xMin) / w, (yMax - yMin) / plotHeight)
+	if (!Number.isFinite(unitsPerPixel) || unitsPerPixel <= 0) return sliderParts(sceneParameters(shape.props), h, w)
 	const left = (xMin + xMax) / 2 - (w * unitsPerPixel) / 2
 	const top = (yMin + yMax) / 2 + (plotHeight * unitsPerPixel) / 2
 	const toLocal = ([x, y]: [number, number]): VecModel => ({ x: (x - left) / unitsPerPixel, y: (top - y) / unitsPerPixel })
@@ -189,9 +193,11 @@ function sceneParts(shape: SceneShape): Part[] {
 	}
 	for (const [id, o] of Object.entries(objects)) {
 		switch (o.type) {
-			case 'point':
-				add(id, o, [values.points[id]], 'point')
+			case 'point': {
+				const pt = values.points[id]
+				if (pt) add(id, o, [pt], 'point')
 				break
+			}
 			case 'segment':
 			case 'line':
 				add(id, o, [resolveRef(o.from, values), resolveRef(o.to, values)], o.type, true)
@@ -260,17 +266,27 @@ function equationParts(shape: EquationShape): Part[] {
 			}
 		}
 		flush()
-		const union = (els: Element[]) => Box.Common(els.map((el) => local(el.getBoundingClientRect())).filter((b) => b.w > 0))
-		const parts: Part[] = groups.map((g, i) => ({
-			name: `term${i + 1}`,
-			label: `the term ${g.els.map((el) => el.textContent ?? '').join('').replace(/[\u200b\s]+/g, ' ').trim()} in the equation`,
-			bounds: union(g.els).expandBy(3),
-		}))
+		const union = (els: Element[]): Box | null => {
+			const boxes = els.map((el) => local(el.getBoundingClientRect())).filter((b) => b.w > 0)
+			return boxes.length > 0 ? Box.Common(boxes) : null
+		}
+		const parts: Part[] = []
+		groups.forEach((g, i) => {
+			const bounds = union(g.els)
+			if (!bounds) return
+			parts.push({
+				name: `term${i + 1}`,
+				label: `the term ${g.els.map((el) => el.textContent ?? '').join('').replace(/[\u200b\s]+/g, ' ').trim()} in the equation`,
+				bounds: bounds.expandBy(3),
+			})
+		})
 		const lhs = groups.filter((g) => g.side === 0).flatMap((g) => g.els)
 		const rhs = groups.filter((g) => g.side >= 1).flatMap((g) => g.els)
 		if (lhs.length > 0 && rhs.length > 0) {
-			parts.push({ name: 'lhs', label: 'the left side of the equation', bounds: union(lhs).expandBy(3) })
-			parts.push({ name: 'rhs', label: 'the right side of the equation', bounds: union(rhs).expandBy(3) })
+			const lhsBox = union(lhs)
+			const rhsBox = union(rhs)
+			if (lhsBox) parts.push({ name: 'lhs', label: 'the left side of the equation', bounds: lhsBox.expandBy(3) })
+			if (rhsBox) parts.push({ name: 'rhs', label: 'the right side of the equation', bounds: rhsBox.expandBy(3) })
 		}
 		return parts.filter((p) => p.bounds.w > 0)
 	} finally {

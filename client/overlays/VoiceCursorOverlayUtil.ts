@@ -8,7 +8,7 @@ interface VoiceCursorOverlay extends TLOverlay {
 }
 
 /** The board's accent ink, for the AI's cursor. */
-const ACCENT = '#344c41'
+const ACCENT = '#0072f5'
 /** A highlighter's warm yellow, laid over the ink. */
 const HIGHLIGHTER = 'rgba(240, 196, 64, 0.42)'
 const FADE_IN_MS = 180

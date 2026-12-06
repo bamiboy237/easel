@@ -29,9 +29,10 @@ export function parseAnimationChoice(text: string): { choice: 'A' | 'B'; review:
 
 /** A writer's check of its render: OK, or FIX with the problems and edits (or a whole corrected file). */
 export function parseAnimationReview(text: string): AnimationReview {
-	const trimmed = text.trim()
+	const trimmed = text.replace(/\r\n/g, '\n').trim()
 	const hasCode = trimmed.includes('```') || trimmed.includes('<<<<<<< SEARCH')
 	if (/^OK\b/i.test(trimmed) && !hasCode) return { ok: true }
+	const isFix = /^FIX\b/i.test(trimmed) || hasCode
 	const edits = [...trimmed.matchAll(EDIT_BLOCK)].map((m) => ({ search: m[1], replace: m[2] }))
 	const beforeCode = trimmed.split(/```|<<<<<<< SEARCH/)[0]
 	const problems = beforeCode
@@ -45,7 +46,7 @@ export function parseAnimationReview(text: string): AnimationReview {
 			source = parseAnimationSource(trimmed)
 		} catch {}
 	}
-	if (!source && !edits.length && problems.length === 0) return { ok: true }
+	if (!isFix && !source && !edits.length && problems.length === 0) return { ok: true }
 	return { ok: false, problems, edits, source }
 }
 

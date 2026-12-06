@@ -4,11 +4,15 @@ import {
 	GoogleGenerativeAIProvider,
 	GoogleGenerativeAIProviderOptions,
 } from '@ai-sdk/google'
+import { createMistral, MistralProvider } from '@ai-sdk/mistral'
 import { createOpenAI, OpenAIProvider, OpenAIResponsesProviderOptions } from '@ai-sdk/openai'
 import { ImagePart, jsonSchema, LanguageModel, ModelMessage, Output, streamText, TextPart } from 'ai'
 import {
 	AgentModelDefinition,
 	AgentModelName,
+	AgentModelProvider,
+	AnthropicEffort,
+	GeminiThinkingLevel,
 	getAgentModelDefinition,
 	isValidModelName,
 	OpenAIReasoningEffort,
@@ -19,12 +23,18 @@ import { AgentAction } from '../../shared/types/AgentAction'
 import { AgentPrompt } from '../../shared/types/AgentPrompt'
 import { Streaming } from '../../shared/types/Streaming'
 import { Environment } from '../environment'
+import {
+	ANIMATION_CHOOSE_PROMPT,
+	ANIMATION_REVIEW_PROMPT,
+	ANIMATION_RULES,
+	animationWriterPrompt,
+} from '../prompt/animationPrompt'
 import { buildMessages } from '../prompt/buildMessages'
 import { buildLoadedToolsPrompt, buildSystemPrompt } from '../prompt/buildSystemPrompt'
 import { getModelName } from '../prompt/getModelName'
-import { ANIMATION_CHOOSE_PROMPT, ANIMATION_REVIEW_PROMPT, animationWriterPrompt } from '../prompt/animationPrompt'
 import { WIDGET_SYSTEM_PROMPT } from '../prompt/widgetPrompt'
 import { ActionStream } from './ActionStream'
+import { withTransientRetry } from './retry'
 
 /**
  * Output budget per response. Reasoning models spend part of it thinking, so a
@@ -32,12 +42,15 @@ import { ActionStream } from './ActionStream'
  */
 const MAX_OUTPUT_TOKENS = 16384
 
-/** How hard an OpenAI model reasons while writing a widget's code. */
+/** How hard a reasoning model reasons while writing a widget's code. */
 const WIDGET_WRITER_EFFORT: OpenAIReasoningEffort = 'medium'
 
-/** How hard an OpenAI model reasons while writing, and while checking, an animation. */
+/** How hard a reasoning model reasons while writing, and while checking, an animation. */
 const ANIMATION_WRITER_EFFORT: OpenAIReasoningEffort = 'medium'
 const ANIMATION_REVIEW_EFFORT: OpenAIReasoningEffort = 'low'
+
+const EFFORT_HEADER = 'x-easel-reasoning-effort'
+const JSON_MODE_HEADER = 'x-easel-json-mode'
 
 /** What the board sends to have a widget written. */
 export interface WidgetRequest {
@@ -72,14 +85,84 @@ export interface AnimationRequest {
 	alternative?: { source: string; frames: { image: string; time: number }[]; layout: string[]; duration?: number }
 }
 
+export function getConfiguredProviders(env: Environment): AgentModelProvider[] {
+	const configured: AgentModelProvider[] = []
+	if (env.MISTRAL_API_KEY) configured.push('mistral')
+	if (env.OPENAI_API_KEY) configured.push('openai')
+	if (env.ANTHROPIC_API_KEY) configured.push('anthropic')
+	if (env.GEMINI_API_KEY || env.GOOGLE_API_KEY) configured.push('google')
+	if (env.MODEL_API_KEY) configured.push('meta')
+	return configured
+}
+
+export function getMissingApiKeyError(modelName: AgentModelName, env: Environment): string | null {
+	const { provider } = getAgentModelDefinition(modelName)
+	switch (provider) {
+		case 'mistral':
+			return env.MISTRAL_API_KEY ? null : 'MISTRAL_API_KEY is not configured in .dev.vars.'
+		case 'openai':
+			return env.OPENAI_API_KEY ? null : 'OPENAI_API_KEY is not configured in .dev.vars.'
+		case 'anthropic':
+			return env.ANTHROPIC_API_KEY ? null : 'ANTHROPIC_API_KEY is not configured in .dev.vars.'
+		case 'google':
+			return env.GEMINI_API_KEY || env.GOOGLE_API_KEY
+				? null
+				: 'GEMINI_API_KEY (or GOOGLE_API_KEY) is not configured in .dev.vars.'
+		case 'meta':
+			return env.MODEL_API_KEY ? null : 'MODEL_API_KEY is not configured in .dev.vars.'
+		case 'chatgpt':
+			return null
+	}
+}
+
+function toMistralReasoningEffort(effort: string | null, modelId?: string): 'low' | 'medium' | 'high' | undefined {
+	if (!effort || effort === 'none') return undefined
+	if (effort === 'minimal' || effort === 'low') return 'low'
+	if (effort === 'high' || effort === 'xhigh' || effort === 'max') return 'high'
+	if (modelId && /^(?:deepseek|zai-glm|glm)/i.test(modelId)) return 'high'
+	return 'medium'
+}
+
+function createMistralFetch(): typeof fetch {
+	return async (input, init) => {
+		const headers = new Headers(init?.headers)
+		const rawEffort = headers.get(EFFORT_HEADER)
+		const wantJson = headers.get(JSON_MODE_HEADER) === '1'
+		headers.delete(EFFORT_HEADER)
+		headers.delete(JSON_MODE_HEADER)
+
+		let body = init?.body
+		if (typeof body === 'string') {
+			try {
+				const parsed = JSON.parse(body) as Record<string, unknown>
+				const modelId = typeof parsed.model === 'string' ? parsed.model : undefined
+				const effort = toMistralReasoningEffort(rawEffort, modelId)
+				if (effort) parsed.reasoning_effort = effort
+				if (wantJson) parsed.response_format = { type: 'json_object' }
+				if (parsed.stream === true && !parsed.stream_options) {
+					parsed.stream_options = { include_usage: true }
+				}
+				body = JSON.stringify(parsed)
+			} catch {
+				// Forward untouched if not JSON.
+			}
+		}
+
+		return fetch(input, { ...init, headers, body })
+	}
+}
+
 export class AgentService {
+	env: Environment
 	openai: OpenAIProvider
 	anthropic: AnthropicProvider
 	google: GoogleGenerativeAIProvider
+	mistral: MistralProvider
 	meta: OpenAIProvider
 	chatgpt: OpenAIProvider
 
 	constructor(env: Environment) {
+		this.env = env
 		// The same base as the voice route, which in development goes through a local relay.
 		this.openai = createOpenAI({
 			apiKey: env.OPENAI_API_KEY,
@@ -87,6 +170,11 @@ export class AgentService {
 		})
 		this.anthropic = createAnthropic({ apiKey: env.ANTHROPIC_API_KEY })
 		this.google = createGoogleGenerativeAI({ apiKey: env.GEMINI_API_KEY || env.GOOGLE_API_KEY })
+		this.mistral = createMistral({
+			apiKey: env.MISTRAL_API_KEY,
+			...(env.MISTRAL_API_BASE_URL ? { baseURL: env.MISTRAL_API_BASE_URL.replace(/\/$/, '') } : {}),
+			fetch: createMistralFetch(),
+		})
 		this.meta = createOpenAI({
 			apiKey: env.MODEL_API_KEY,
 			baseURL: env.MODEL_API_BASE_URL || 'https://api.meta.ai/v1',
@@ -97,22 +185,24 @@ export class AgentService {
 
 	getModel(modelName: AgentModelName): LanguageModel {
 		const modelDefinition = getAgentModelDefinition(modelName)
-		const provider = modelDefinition.provider
-		return this[provider](modelDefinition.id)
+		return this[modelDefinition.provider](modelDefinition.id)
 	}
 
 	/**
 	 * Write a widget's HTML, CSS, and JavaScript from a brief, in one model call,
 	 * streamed as it is written: the board shows the layout before the script.
 	 */
-	streamWidget(request: WidgetRequest): AsyncIterable<string> {
+	async *streamWidget(request: WidgetRequest, abortSignal?: AbortSignal): AsyncGenerator<string> {
 		const modelName = isValidModelName(request.modelName) ? request.modelName : getModelName({} as AgentPrompt)
+		const missingKey = getMissingApiKeyError(modelName, this.env)
+		if (missingKey) throw new Error(missingKey)
+
 		const model = this.getModel(modelName)
 		const definition = getAgentModelDefinition(modelName)
 		const params = request.params.length
 			? request.params.map((p) => `${p.name} = ${p.value} (from ${p.min} to ${p.max}, step ${p.step})`).join('; ')
 			: 'none'
-		const prompt = [
+		const userPrompt = [
 			`Title: ${request.title}`,
 			`Size: ${Math.round(request.width)} by ${Math.round(request.height)} pixels.`,
 			`Parameters: ${params}.`,
@@ -122,33 +212,71 @@ export class AgentService {
 		]
 			.filter(Boolean)
 			.join('\n')
+
+		const systemInMessages = definition.provider === 'anthropic'
+		const messages: ModelMessage[] = [
+			...(systemInMessages
+				? [
+						{
+							role: 'system' as const,
+							content: WIDGET_SYSTEM_PROMPT,
+							providerOptions: { anthropic: { cacheControl: { type: 'ephemeral' } } },
+						},
+					]
+				: []),
+			{ role: 'user', content: userPrompt },
+		]
+
+		const headers = getExtraHeaders(definition, WIDGET_WRITER_EFFORT)
 		const started = Date.now()
-		const result = streamText({
-			model,
-			system: WIDGET_SYSTEM_PROMPT,
-			prompt,
-			maxOutputTokens: MAX_OUTPUT_TOKENS,
-			...(definition.supportsTemperature ? { temperature: 0 } : {}),
-			// The brief is already a full spec, so the writer needs less reasoning
-			// than the agent that planned it.
-			providerOptions: getProviderOptions(definition, WIDGET_WRITER_EFFORT),
-		})
-		void Promise.resolve(result.usage)
-			.then((usage) =>
-				console.log(
-					`[widget] model=${modelName} seconds=${Math.round((Date.now() - started) / 1000)} input=${usage.inputTokens ?? 0} output=${usage.outputTokens ?? 0}`
-				)
-			)
-			.catch(() => {})
-		return result.textStream
+		let rawUsage = { cached: 0, reasoning: 0 }
+
+		yield* withTransientRetry(async function* (this: AgentService) {
+			const result = streamText({
+				model,
+				...(systemInMessages ? { allowSystemInMessages: true } : { system: WIDGET_SYSTEM_PROMPT }),
+				messages,
+				maxOutputTokens: MAX_OUTPUT_TOKENS,
+				abortSignal,
+				headers,
+				includeRawChunks: true,
+				...(definition.supportsTemperature ? { temperature: 0 } : {}),
+				providerOptions: getProviderOptions(definition, WIDGET_WRITER_EFFORT),
+			})
+			rawUsage = { cached: 0, reasoning: 0 }
+			for await (const part of result.fullStream) {
+				if (part.type === 'raw') {
+					extractRawUsage(part.rawValue, rawUsage)
+					const providerError = getProviderStreamError(part.rawValue)
+					if (providerError) throw new Error(providerError)
+				} else if (part.type === 'text-delta') {
+					yield part.text
+				} else if (part.type === 'error') {
+					throw part.error ?? new Error('Widget generation stream failed.')
+				} else if (part.type === 'abort') {
+					throw new Error('Widget generation was canceled.')
+				} else if (part.type === 'finish') {
+					const u = part.totalUsage
+					console.log(
+						`[widget] model=${modelName} seconds=${Math.round((Date.now() - started) / 1000)} input=${u.inputTokens ?? 0} cached=${u.cachedInputTokens ?? rawUsage.cached} output=${u.outputTokens ?? 0} reasoning=${u.reasoningTokens ?? rawUsage.reasoning}`
+					)
+					if (part.finishReason === 'length') {
+						throw new Error('Widget generation exceeded the output token limit.')
+					}
+				}
+			}
+		}.bind(this), abortSignal)
 	}
 
 	/**
 	 * Write a Manim scene from a brief, or check frames of a render of one and
 	 * fix it, in one model call, streamed as it is written.
 	 */
-	streamAnimation(request: AnimationRequest): AsyncIterable<string> {
+	async *streamAnimation(request: AnimationRequest, abortSignal?: AbortSignal): AsyncGenerator<string> {
 		const modelName = isValidModelName(request.modelName) ? request.modelName : getModelName({} as AgentPrompt)
+		const missingKey = getMissingApiKeyError(modelName, this.env)
+		if (missingKey) throw new Error(missingKey)
+
 		const model = this.getModel(modelName)
 		const definition = getAgentModelDefinition(modelName)
 		const review = request.mode === 'review' && !!request.source
@@ -183,71 +311,92 @@ export class AgentService {
 			}
 			content = [{ type: 'text', text: lines.join('\n\n') }]
 		}
+
+		const fullSystem = choose ? ANIMATION_CHOOSE_PROMPT : review ? ANIMATION_REVIEW_PROMPT : animationWriterPrompt(request.title ?? '', request.brief ?? '')
+		const systemInMessages = definition.provider === 'anthropic'
+		const systemSuffix = fullSystem.slice(ANIMATION_RULES.length).trimStart()
+		const messages: ModelMessage[] = [
+			...(systemInMessages
+				? [
+						{
+							role: 'system' as const,
+							content: ANIMATION_RULES,
+							providerOptions: { anthropic: { cacheControl: { type: 'ephemeral' } } },
+						},
+						...(systemSuffix ? [{ role: 'system' as const, content: systemSuffix }] : []),
+					]
+				: []),
+			{ role: 'user', content } as ModelMessage,
+		]
+
+		const effort = review ? ANIMATION_REVIEW_EFFORT : ANIMATION_WRITER_EFFORT
+		const headers = getExtraHeaders(definition, effort)
 		const started = Date.now()
-		const result = streamText({
-			model,
-			// The review needs the rules, not the reference scenes: a shorter prompt answers sooner.
-			system: choose ? ANIMATION_CHOOSE_PROMPT : review ? ANIMATION_REVIEW_PROMPT : animationWriterPrompt(request.title ?? '', request.brief ?? ''),
-			messages: [{ role: 'user', content } as ModelMessage],
-			maxOutputTokens: MAX_OUTPUT_TOKENS,
-			...(definition.supportsTemperature ? { temperature: 0 } : {}),
-			providerOptions: getProviderOptions(definition, review ? ANIMATION_REVIEW_EFFORT : ANIMATION_WRITER_EFFORT),
-		})
-		void Promise.resolve(result.usage)
-			.then((usage) =>
-				console.log(
-					`[animation] ${choose ? 'choose' : review ? 'review' : 'write'} model=${modelName} seconds=${Math.round((Date.now() - started) / 1000)} input=${usage.inputTokens ?? 0} output=${usage.outputTokens ?? 0}`
-				)
-			)
-			.catch(() => {})
-		return result.textStream
+		let rawUsage = { cached: 0, reasoning: 0 }
+
+		yield* withTransientRetry(async function* (this: AgentService) {
+			const result = streamText({
+				model,
+				...(systemInMessages ? { allowSystemInMessages: true } : { system: fullSystem }),
+				messages,
+				maxOutputTokens: MAX_OUTPUT_TOKENS,
+				abortSignal,
+				headers,
+				includeRawChunks: true,
+				...(definition.supportsTemperature ? { temperature: 0 } : {}),
+				providerOptions: getProviderOptions(definition, effort),
+			})
+			rawUsage = { cached: 0, reasoning: 0 }
+			for await (const part of result.fullStream) {
+				if (part.type === 'raw') {
+					extractRawUsage(part.rawValue, rawUsage)
+					const providerError = getProviderStreamError(part.rawValue)
+					if (providerError) throw new Error(providerError)
+				} else if (part.type === 'text-delta') {
+					yield part.text
+				} else if (part.type === 'error') {
+					throw part.error ?? new Error('Animation generation stream failed.')
+				} else if (part.type === 'abort') {
+					throw new Error('Animation generation was canceled.')
+				} else if (part.type === 'finish') {
+					const u = part.totalUsage
+					console.log(
+						`[animation] ${choose ? 'choose' : review ? 'review' : 'write'} model=${modelName} seconds=${Math.round((Date.now() - started) / 1000)} input=${u.inputTokens ?? 0} cached=${u.cachedInputTokens ?? rawUsage.cached} output=${u.outputTokens ?? 0} reasoning=${u.reasoningTokens ?? rawUsage.reasoning}`
+					)
+				}
+			}
+		}.bind(this), abortSignal)
 	}
 
-	async *stream(prompt: AgentPrompt): AsyncGenerator<Streaming<AgentAction>> {
+	async *stream(prompt: AgentPrompt, abortSignal?: AbortSignal): AsyncGenerator<Streaming<AgentAction>> {
 		try {
-			for await (const event of this.streamActions(prompt)) {
-				yield event
-			}
-		} catch (error: any) {
+			yield* withTransientRetry(() => this.streamActions(prompt, abortSignal), abortSignal)
+		} catch (error: unknown) {
 			console.error('Stream error:', error)
 			throw error
 		}
 	}
 
-	private async *streamActions(prompt: AgentPrompt): AsyncGenerator<Streaming<AgentAction>> {
+	private async *streamActions(prompt: AgentPrompt, abortSignal?: AbortSignal): AsyncGenerator<Streaming<AgentAction>> {
 		const modelName = getModelName(prompt)
-		const model = this.getModel(modelName)
+		const missingKey = getMissingApiKeyError(modelName, this.env)
+		if (missingKey) throw new Error(missingKey)
 
+		const model = this.getModel(modelName)
 		if (typeof model === 'string') {
 			throw new Error('Model is a string, not a LanguageModel')
 		}
 
 		const { provider } = model
-		// The definition comes from the name the user picked, not the provider's
-		// model id: one model can be listed twice, billed by an API key or by a
-		// ChatGPT plan.
-		const modelId = modelName
-
 		const modelDefinition = getAgentModelDefinition(modelName)
 		const usesNativeJsonSchema = ['meta', 'openai', 'chatgpt'].includes(modelDefinition.provider)
-		// The schema stays in the prompt even where it is also the response format:
-		// without it, OpenAI models sent field values the schema does not allow. It
-		// is part of the cached core, so it costs little.
 		const corePrompt = buildSystemPrompt(prompt)
-		// Loaded tool groups go after the stable core, so the core stays cached.
 		const loadedToolsPrompt = buildLoadedToolsPrompt(prompt)
 		const systemPrompt = corePrompt + loadedToolsPrompt
 
-		// Build messages with provider-specific options
-		const messages: ModelMessage[] = []
-
-		// The system prompt goes in the SDK's `system` option, except for Anthropic:
-		// its cache breakpoint is set on a system message, at the end of the system
-		// prompt, so all system content (which changes together) is cached.
 		const systemInMessages = provider === 'anthropic.messages'
+		const messages: ModelMessage[] = []
 		if (systemInMessages) {
-			// Two cache breakpoints: the stable core, then the loaded tool groups,
-			// which only grow at their end.
 			for (const content of [corePrompt, loadedToolsPrompt].filter(Boolean)) {
 				messages.push({
 					role: 'system',
@@ -259,11 +408,9 @@ export class AgentService {
 			}
 		}
 
-		// Add prompt messages
-		const promptMessages = buildMessages(prompt)
+		const promptMessages = buildMessages(prompt, { cacheAnthropic: systemInMessages })
 		messages.push(...promptMessages)
 
-		// Check for debug flags and log if enabled
 		const debugPart = prompt.debug as DebugPart | undefined
 		if (debugPart) {
 			if (debugPart.logSystemPrompt) {
@@ -275,8 +422,6 @@ export class AgentService {
 			}
 		}
 
-		// Prefill the assistant turn to force the JSON start, where the model allows it.
-		// Opus 4.7+ and Sonnet 4.6 reject last-assistant-turn prefills (400), so skip it there.
 		if (modelDefinition.supportsPrefill) {
 			messages.push({
 				role: 'assistant',
@@ -284,128 +429,202 @@ export class AgentService {
 			})
 		}
 
-		try {
-			const { fullStream } = streamText({
-				model,
-				...(systemInMessages ? { allowSystemInMessages: true } : { system: systemPrompt }),
-				messages,
-				maxOutputTokens: MAX_OUTPUT_TOKENS,
-				// Opus 4.7+ removed `temperature` (and top_p/top_k); sending it returns a 400.
-				...(modelDefinition.supportsTemperature ? { temperature: 0 } : {}),
-				providerOptions: getProviderOptions(modelDefinition, (prompt.modelName as ModelNamePart | undefined)?.reasoningEffort),
-				// Raw events let us log how a provider stream ended when it ends without finishing
-				includeRawChunks: true,
-				experimental_output: usesNativeJsonSchema
-					? Output.object({
+		const requestedEffort = (prompt.modelName as ModelNamePart | undefined)?.reasoningEffort
+		const resolvedEffort = resolveEffortLabel(modelDefinition, requestedEffort)
+		const baseHeaders = getExtraHeaders(modelDefinition, requestedEffort)
+		const headers =
+			modelDefinition.provider === 'mistral'
+				? { ...baseHeaders, [JSON_MODE_HEADER]: '1' }
+				: baseHeaders
+		const activeActions = prompt.mode.actionTypes.filter((type) => type !== 'unknown')
+
+		const { fullStream } = streamText({
+			model,
+			...(systemInMessages ? { allowSystemInMessages: true } : { system: systemPrompt }),
+			messages,
+			maxOutputTokens: MAX_OUTPUT_TOKENS,
+			abortSignal,
+			headers,
+			...(modelDefinition.supportsTemperature ? { temperature: 0 } : {}),
+			providerOptions: getProviderOptions(modelDefinition, requestedEffort),
+			includeRawChunks: true,
+			experimental_output: usesNativeJsonSchema
+				? Output.object({
 						schema: jsonSchema<{ actions: AgentAction[] }>(
-							buildResponseSchema(prompt.mode.actionTypes, prompt.mode.modeType)
+							buildResponseSchema(activeActions, prompt.mode.modeType, { stripDescriptions: true })
 						),
 					})
-					: undefined,
-			})
+				: undefined,
+		})
 
-			const canForceResponseStart =
-				(provider === 'anthropic.messages' || provider === 'google.generative-ai') &&
-				modelDefinition.supportsPrefill
-			const reader = new ActionStream(prompt.mode?.modeType ?? 'working')
-			if (canForceResponseStart) {
-				for (const action of reader.push('{"actions": [{"_type":')) yield action
-			}
-			const commentary = new Map<string, { text: string; startedAt: number }>()
-			let finishReason = 'unknown'
-			const lastProviderEvents: string[] = []
-			for await (const part of fullStream) {
-				if (part.type === 'raw') {
-					lastProviderEvents.push(JSON.stringify(part.rawValue).slice(0, 300))
-					if (lastProviderEvents.length > 3) lastProviderEvents.shift()
-					// The SDK drops in-stream Responses API error events, so surface the provider's message.
-					const providerError = getProviderStreamError(part.rawValue)
-					if (providerError) throw new Error(providerError)
-				}
-				switch (part.type) {
-					case 'text-start':
-						if (part.providerMetadata?.openai?.phase === 'commentary') {
-							commentary.set(part.id, { text: '', startedAt: Date.now() })
-						}
-						break
-					case 'text-delta':
-						if (commentary.has(part.id)) {
-							commentary.get(part.id)!.text += part.text
-						} else {
-							for (const action of reader.push(part.text)) yield action
-						}
-						break
-					case 'text-end': {
-						const progress = commentary.get(part.id)
-						if (progress?.text && prompt.mode.actionTypes.includes('message')) {
-							yield {
-								_type: 'message',
-								text: progress.text,
-								complete: true,
-								time: Date.now() - progress.startedAt,
-							}
-						}
-						commentary.delete(part.id)
-						break
-					}
-					case 'finish': {
-						finishReason = part.finishReason
-						// One line per request, so prompt size and caching can be measured.
-						const usage = part.totalUsage
-						console.log(
-							`[usage] model=${modelId} effort=${(prompt.modelName as ModelNamePart | undefined)?.reasoningEffort ?? ('reasoningEffort' in modelDefinition ? modelDefinition.reasoningEffort : '-')} actions=${prompt.mode.actionTypes.length} groups=${prompt.mode.loadedToolGroups?.join('+') || 'none'} systemChars=${systemPrompt.length} loadedChars=${loadedToolsPrompt.length} input=${usage.inputTokens ?? '?'} cached=${usage.cachedInputTokens ?? 0} output=${usage.outputTokens ?? '?'} reasoning=${usage.reasoningTokens ?? 0}`
-						)
-						break
-					}
-					case 'error':
-						// Some providers end the stream with an error that carries nothing.
-						throw part.error ??
-							new Error(`The model stream failed without a reason. Last provider events: ${lastProviderEvents.join(' | ') || 'none'}`)
-					case 'abort':
-						throw new Error('Agent response was canceled.')
-				}
-			}
-			if (finishReason !== 'stop') {
-				console.error(`Agent response ended with "${finishReason}". Last provider events:`, lastProviderEvents)
-			}
-			reader.finish(finishReason)
-		} catch (error: any) {
-			console.error('streamActions error:', error)
-			throw error
+		const canForceResponseStart =
+			(provider === 'anthropic.messages' || provider === 'google.generative-ai') &&
+			modelDefinition.supportsPrefill
+		const reader = new ActionStream(prompt.mode?.modeType ?? 'working')
+		if (canForceResponseStart) {
+			for (const action of reader.push('{"actions": [{"_type":')) yield action
 		}
+
+		const commentary = new Map<string, { text: string; startedAt: number }>()
+		let finishReason = 'unknown'
+		const lastProviderEvents: string[] = []
+		const rawUsage = { cached: 0, reasoning: 0 }
+
+		for await (const part of fullStream) {
+			if (part.type === 'raw') {
+				extractRawUsage(part.rawValue, rawUsage)
+				lastProviderEvents.push(JSON.stringify(part.rawValue).slice(0, 300))
+				if (lastProviderEvents.length > 3) lastProviderEvents.shift()
+				const providerError = getProviderStreamError(part.rawValue)
+				if (providerError) throw new Error(providerError)
+			}
+			switch (part.type) {
+				case 'text-start':
+					if (part.providerMetadata?.openai?.phase === 'commentary') {
+						commentary.set(part.id, { text: '', startedAt: Date.now() })
+					}
+					break
+				case 'text-delta':
+					if (commentary.has(part.id)) {
+						commentary.get(part.id)!.text += part.text
+					} else {
+						for (const action of reader.push(part.text)) yield action
+					}
+					break
+				case 'text-end': {
+					const progress = commentary.get(part.id)
+					if (progress?.text && prompt.mode.actionTypes.includes('message')) {
+						yield {
+							_type: 'message',
+							text: progress.text,
+							complete: true,
+							time: Date.now() - progress.startedAt,
+						}
+					}
+					commentary.delete(part.id)
+					break
+				}
+				case 'finish': {
+					finishReason = part.finishReason
+					const usage = part.totalUsage
+					console.log(
+						`[usage] model=${modelName} effort=${resolvedEffort} actions=${activeActions.length} groups=${prompt.mode.loadedToolGroups?.join('+') || 'none'} systemChars=${systemPrompt.length} loadedChars=${loadedToolsPrompt.length} input=${usage.inputTokens ?? '?'} cached=${usage.cachedInputTokens ?? rawUsage.cached} output=${usage.outputTokens ?? '?'} reasoning=${usage.reasoningTokens ?? rawUsage.reasoning}`
+					)
+					break
+				}
+				case 'error':
+					throw (
+						part.error ??
+						new Error(
+							`The model stream failed without a reason. Last provider events: ${lastProviderEvents.join(' | ') || 'none'}`
+						)
+					)
+				case 'abort':
+					throw new Error('Agent response was canceled.')
+			}
+		}
+
+		if (finishReason !== 'stop') {
+			console.error(`Agent response ended with "${finishReason}". Last provider events:`, lastProviderEvents)
+		}
+		reader.finish(finishReason)
+	}
+}
+
+function extractRawUsage(rawValue: unknown, out: { cached: number; reasoning: number }) {
+	if (!rawValue || typeof rawValue !== 'object') return
+	const usage = (rawValue as { usage?: { prompt_tokens_details?: { cached_tokens?: unknown }; completion_tokens_details?: { reasoning_tokens?: unknown } } }).usage
+	if (!usage) return
+	if (typeof usage.prompt_tokens_details?.cached_tokens === 'number') {
+		out.cached = usage.prompt_tokens_details.cached_tokens
+	}
+	if (typeof usage.completion_tokens_details?.reasoning_tokens === 'number') {
+		out.reasoning = usage.completion_tokens_details.reasoning_tokens
 	}
 }
 
 function getProviderStreamError(rawValue: unknown): string | null {
 	if (!rawValue || typeof rawValue !== 'object') return null
-	const event = rawValue as { type?: unknown; error?: { message?: unknown } }
-	if (event.type !== 'error' || typeof event.error?.message !== 'string') return null
-	return event.error.message
+	const event = rawValue as {
+		type?: unknown
+		message?: unknown
+		error?: { message?: unknown }
+		response?: { error?: { message?: unknown } }
+	}
+	if (event.type === 'error') {
+		if (typeof event.error?.message === 'string') return event.error.message
+		if (typeof event.message === 'string') return event.message
+	}
+	if (event.type === 'response.failed' && typeof event.response?.error?.message === 'string') {
+		return event.response.error.message
+	}
+	return null
 }
 
 type StreamTextProviderOptions = NonNullable<Parameters<typeof streamText>[0]['providerOptions']>
 
+function toGeminiThinkingLevel(effort: OpenAIReasoningEffort): GeminiThinkingLevel {
+	if (effort === 'none' || effort === 'minimal' || effort === 'low') return 'low'
+	if (effort === 'high' || effort === 'xhigh' || effort === 'max') return 'high'
+	return 'medium'
+}
+
+function toAnthropicEffort(effort: OpenAIReasoningEffort): AnthropicEffort {
+	if (effort === 'none' || effort === 'minimal' || effort === 'low') return 'low'
+	if (effort === 'medium' || effort === 'high' || effort === 'xhigh' || effort === 'max') return effort
+	return 'medium'
+}
+
+function resolveEffortLabel(definition: AgentModelDefinition, effort?: OpenAIReasoningEffort): string {
+	switch (definition.provider) {
+		case 'anthropic':
+			if (definition.thinking !== 'adaptive') return 'disabled'
+			return effort ? toAnthropicEffort(effort) : (definition.effort ?? 'default')
+		case 'google':
+			return effort ? toGeminiThinkingLevel(effort) : definition.thinkingLevel
+		case 'meta':
+			return '-'
+		case 'mistral':
+			return toMistralReasoningEffort(effort ?? definition.reasoningEffort, definition.id) ?? 'none'
+		case 'openai':
+		case 'chatgpt':
+			return effort ?? definition.reasoningEffort
+	}
+}
+
+function getExtraHeaders(
+	definition: AgentModelDefinition,
+	effort?: OpenAIReasoningEffort
+): Record<string, string> | undefined {
+	if (definition.provider !== 'mistral') return undefined
+	const normalized = toMistralReasoningEffort(effort ?? definition.reasoningEffort, definition.id)
+	return normalized ? { [EFFORT_HEADER]: normalized } : undefined
+}
+
 /**
  * Map a model definition's reasoning preferences to AI SDK provider options.
- * Only the matching provider's options are set; the SDK ignores the rest.
  */
 function getProviderOptions(definition: AgentModelDefinition, effort?: OpenAIReasoningEffort): StreamTextProviderOptions {
 	switch (definition.provider) {
 		case 'anthropic':
 			return {
 				anthropic: {
-					thinking:
-						definition.thinking === 'adaptive' ? { type: 'adaptive' } : { type: 'disabled' },
-					...(definition.effort ? { effort: definition.effort } : {}),
+					thinking: definition.thinking === 'adaptive' ? { type: 'adaptive' } : { type: 'disabled' },
+					...(definition.thinking === 'adaptive'
+						? { effort: effort ? toAnthropicEffort(effort) : definition.effort }
+						: {}),
 				} satisfies AnthropicProviderOptions,
 			}
 		case 'google':
 			return {
 				google: {
-					thinkingConfig: { thinkingLevel: definition.thinkingLevel },
+					thinkingConfig: {
+						thinkingLevel: effort ? toGeminiThinkingLevel(effort) : definition.thinkingLevel,
+					},
 				} satisfies GoogleGenerativeAIProviderOptions,
 			}
-		// Meta's Muse models are not reasoning models, so they get no reasoning effort.
+		case 'mistral':
+			return {}
 		case 'meta':
 			return {}
 		case 'openai':

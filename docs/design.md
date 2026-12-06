@@ -46,7 +46,7 @@ flowchart TD
     end
     voice["Realtime voice API<br/>speech, plus the canvas tools"]
     backend["Agent backend<br/>canvas tools, model context, storage"]
-    frontier["Frontier model<br/>Opus 5.5 or Sol"]
+    frontier["Frontier models<br/>Mistral, OpenAI, Anthropic, Google, Meta"]
     manim["Manim<br/>background renders"]
 
     shell --> web
@@ -70,9 +70,11 @@ Built-in tldraw shapes cover notes, text, arrows, frames, highlights, and freeha
 | Shape | Renders with | Parameters both sides can set |
 | --- | --- | --- |
 | `GraphShape` | Mafs or JSXGraph | Function, domain, marked points, sliders |
+| `SceneShape` | Mafs + custom expression/ODE stepper | Parameters, draggable points, time playback |
 | `SimShape` | Three.js with a physics step in code | Simulation type and its parameters, such as launch angle and initial velocity |
 | `EquationShape` | KaTeX | LaTeX source, highlighted terms |
 | `DiagramShape` | D3 | Nodes, edges, layout |
+| `WidgetShape` | Sandboxed iframe (CSP + nonce + loop guard) | Parameters, named state keys |
 | `VideoShape` | HTML video | Source file from a Manim render |
 
 Each custom shape stores its parameters in tldraw shape props, so a change from either side is a normal board update and syncs to everything else that reads the board.
@@ -94,7 +96,7 @@ Each rule is one of two kinds, as in Toolcraft's decision contract:
 
 A **known gap** is a rule the code does not meet yet. The check prints it as a `GAP` line and does not fail on it. Fix the gap, then make the check enforce it. The gaps listed here up to November 2026 (the clipped thumb, the reduced-motion thumb in Chromium, the hover film on play and loop, the blue loop, and previews that ran during pan and zoom) are closed and enforced as hard rules. The one left is the scene drag handles, below.
 
-The check needs a running dev server: `npm run check:controls -- http://127.0.0.1:5192`, or set `EASEL_URL`. It adds a graph, a scene, and an animation to the reference board, which is never saved, and measures them in Chromium. For the progress bar it runs a stand-in animation job and widget job through the app's job records, with no model calls.
+The check needs a running dev server: `npm run check:controls -- http://127.0.0.1:5192`, or set `EASEL_URL`. Also run `npm test` for headless unit and sandbox checks, and `npm run check:e2e -- http://127.0.0.1:5173` for live multi-board browser verification. It adds a graph, a scene, and an animation to the reference board, which is never saved, and measures them in Chromium. For the progress bar it runs a stand-in animation job and widget job through the app's job records, with no model calls.
 
 ### Sliders
 
@@ -113,17 +115,17 @@ One slider, `.paper-range`, serves every range: parameters, scene and simulation
 
 ### Shade scale
 
-The scale is opaque mixes of `--paper-ink` (#1f1e1b) into `--paper-card` (#fffffd).
+The scale is opaque mixes of `--paper-ink` (#171717) into `--paper-card` (#ffffff).
 
 | Token | Ink in card | Value | Use |
 | --- | --- | --- | --- |
-| `--paper-viz-grid` | 7% | #efefed | Quiet grids, hover fill behind a value |
-| `--paper-viz-fill-dim` | 14% | #e0dfdd | Large fills |
-| `--paper-viz-fill` | 20% | #d2d2d0 | Alternate fill, hover replacement |
-| `--paper-viz-line` | 30% | #bcbcb9 | Ordinary lines, the unfilled track |
-| `--paper-viz-line-strong` | 45% | #9a9a97 | Essential and value-bearing lines |
-| `--paper-viz-data` | 62% | #747471 | Data marks, the filled track, names, player time |
-| `--paper-ink` | 100% | #1f1e1b | The ink budget, below |
+| `--paper-viz-grid` | 7% | #efefef | Quiet grids, hover fill behind a value |
+| `--paper-viz-fill-dim` | 14% | #dfdfdf | Large fills |
+| `--paper-viz-fill` | 20% | #d1d1d1 | Alternate fill, hover replacement |
+| `--paper-viz-line` | 30% | #b9b9b9 | Ordinary lines, the unfilled track |
+| `--paper-viz-line-strong` | 45% | #979797 | Essential and value-bearing lines |
+| `--paper-viz-data` | 62% | #6f6f6f | Data marks, the filled track, names, player time |
+| `--paper-ink` | 100% | #171717 | The ink budget, below |
 | `--paper-viz-border` | Ink at 12% alpha | | Resting hairline of a surface |
 | `--paper-viz-border-hover` | Ink at 20% alpha | | Hovered hairline |
 | `--paper-viz-border-focus` | Ink at 30% alpha | | Hairline of an open field |
@@ -132,7 +134,7 @@ The scale is opaque mixes of `--paper-ink` (#1f1e1b) into `--paper-card` (#fffff
 - Hard: the three border tokens are the only translucent paints.
 - Hard: a state replaces paint. Hover, press, and drag never stack translucent layers, and no control fades its group for a state. The one exception is a scene the agent is still writing, whose controls fade to 50% as a whole.
 - Hard: hover takes an opaque replacement, such as `--paper-hover` or `--paper-viz-grid`, never a film, and press takes `--paper-pressed`.
-- Default: `--paper-accent` (#344c41) is the one accent, for a named state only: a dragged thumb, a listening mic, hands-free on, loop on, and selection.
+- Default: `--paper-accent` (#0072f5) is the one accent, for a named state only: a dragged thumb, a listening mic, hands-free on, loop on, active model indicator, and selection.
 - Hard: the animation's loop button shows "on" in the accent on an opaque `--paper-viz-grid` fill.
 
 ### Ink budget
@@ -143,10 +145,10 @@ The scale is opaque mixes of `--paper-ink` (#1f1e1b) into `--paper-card` (#fffff
 ### Handle, focus, and disabled states
 
 - Hard: keyboard focus shows a 2 px ring, 2 px out, with at least 3:1 contrast against the colors on both sides. On the board the ring is ink: an outline on buttons and values, and a ring with a card gap around a slider thumb.
-- Default: in the chat panel, on thread notes, and on the mark composer, the ring is the accent.
+- Default: in the chat panel, on thread notes, and on the mark composer, buttons and controls use Vercel's double-ring focus pattern (`0 0 0 2px #ffffff, 0 0 0 4px #0072f5`).
 - Hard: a disabled slider fades to 0.35 opacity and loses the pointer cursor.
 - Default: a drag handle rests as a card fill with a `--paper-viz-line-strong` ring and a data dot, strengthens to ink on hover, and takes the accent while dragged.
-- Known gap: a scene's drag handles are Mafs movable points, a filled dot in red pencil or the object's ink, with Mafs's own hover ring.
+- Known gap: a scene's drag handles are Mafs movable points, a filled dot in red or the object's ink, with Mafs's own hover ring.
 
 ### Players
 
@@ -158,7 +160,7 @@ The scale is opaque mixes of `--paper-ink` (#1f1e1b) into `--paper-card` (#fffff
 
 - Hard: a floating surface is one card layer, at least 98% opaque, never a stack of films.
 - Default: the voice pill and a render's status pill are fully rounded, with a `--paper-viz-border` hairline. The voice pill is the card at 98% with the small shadow, and opens with no transition. The status pill is 24 px and opaque, and Stop is a separate pill on the same surface.
-- Default: the answer card is the top of one floating sheet with the composer: an opaque card, a 1 px `--paper-rule` border, a 22 px radius, and a soft shadow. It opens in 200 ms on `--ease-out`.
+- Default: the answer card is the top of one floating sheet with the composer: an opaque card, a 1 px shadow-border (`0 0 0 1px rgba(0, 0, 0, 0.08)`), a 16 px radius, and a soft whisper shadow. It opens in 200 ms on `--ease-out`.
 - Default: the answer card says what is true now, in one complete sentence of up to two lines. In order: a failure in plain words with Retry; "Stopped" after Stop, with the number of unfinished parts; background work (a widget or an animation being made, ready, or failed with Retry); the agent's first sentence; otherwise what was added ("Added an equation and 3 notes"), never a shape count. Notes for the user, such as text the agent was stopped from removing, sit under it.
 - Default: the card counts as chrome when the agent places and reveals work, and it folds into the ball, with a dot, when new work still lands under it. A failure, a note, or a question keeps it open.
 - Default: the style panel stays closed until the user asks for it with the Style pill, and offers only the paper inks, without the opacity slider.
@@ -224,7 +226,7 @@ The agent's tools are commands:
 
 **Model context.** Each call includes the shapes in and near the current view as JSON (type, props, position, frame), the selected objects, relevant annotation threads, the changes since the last call, and screenshots targeted at regions with freehand strokes or sketches. The JSON covers everything placed on the board and every parameter value.
 
-**Models.** The backend is provider-agnostic: one interface over Claude Opus 5.5, GPT-6.1 Sol, and Gemini 4 Argon, so the same session can be compared across models. A frontier model writes maps and new visualization code.
+**Models.** The backend is provider-agnostic via `/config` auto-detection across Mistral (`deepseek-v4-1-flash`, `mistral-large-4`, `zai-glm-5-4`), OpenAI, Anthropic, Google, and Meta, so the same session shares prefix caching and streaming across providers. A reasoning writer builds custom widgets and Manim animations.
 
 ## Visualization
 

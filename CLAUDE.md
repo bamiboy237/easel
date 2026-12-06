@@ -1,30 +1,31 @@
 # Easel
 
-Read `docs/design.md` before you change product behavior. It is the source of truth for product and architecture decisions.
+Read `docs/design.md` and `DESIGN.md` before changing product or UI behavior. See `README.md` for architecture overview and local setup via `./scripts/install.sh` and `easel`.
 
 ## Command model
 
-Every board change is a validated command. Keep all changes on this one code path.
+- Every board change executes through `BoardCommandManager` against a monotonically increasing board revision (`baseRev` / `rev`) and records shape ownership metadata (`user` or `agent`).
+- Shapes created by the user cannot be modified, moved, or deleted by the agent unless selected or explicitly unlocked via `claim_user_shapes`.
+- Follow-up turns keep Undo and Restore grouped per request section inside the chat history panel, and multi-board tabs isolate storage via `?board=<slug>`.
 
-- Record the origin of each command: user, agent, or voice.
-- Attach the base board revision to each agent command. Reject the command as stale if its target changed.
-- Reject agent commands into protected user regions, unless the user asked for that change.
-- Apply direct manipulation locally and immediately, then record the command.
-- Keep cancel and revert separate. Reverting agent work must keep newer human work.
+## Build and security boundaries
 
-## Build order
+- **Keep the worker slim**: `worker/` and `shared/schema/parseAgentAction.ts` must never import `tldraw` or client React/Mafs modules. Use Zod schemas (`FocusedGeoShapeTypeSchema`, `AgentAction`) so `dist/easel/index.js` stays under 1.5 MB.
+- **Mistral reasoning effort & JSON mode**: `deepseek-v4-1-flash` rejects `reasoning_effort: "medium"` (`worker/do/AgentService.ts` maps `medium` -> `high` for DeepSeek/GLM) and `strictJsonSchema` inflates reasoning tokens; board action streams use `json_object` mode with fault-tolerant `ActionStream` parsing (`worker/do/ActionStream.ts`) and `parseAgentAction` normalization.
+- **Sandboxes**: Preserve Manim AST `check_source` and `install_guard` checks in `render/py/easel.py`, and keep widget HTML/CSS sanitization, CSP nonce isolation, and loop instrumentation in `client/shapes/widget/` and `shared/widgetCode.ts` intact.
+- **Secrets**: Never commit `.dev.vars` or log raw API keys. Keep API keys strictly inside `.dev.vars` (mode `0600` local, synced automatically by `easel`) or Cloudflare Worker secrets.
 
-- Work on one build phase at a time. Pass its gate before you start the next phase.
-- Phase 0 skips styling work.
-- Test each change on the two fixed sessions: a physics concept and a project mockup.
+## Verification workflow
 
-## Workflow
+Before finishing changes, run:
 
-- Keep GitHub as the source of truth. Entire is a mirror.
-- Open one Entire Trail per build phase.
-- Track work in Linear, in team `THE`. Phases 0 to 4 and the later phases live in the Easel project. The visuals phases after Phase 4 (6, 11, 12, 9, then 5) live in the Easel: Visuals project.
-- Add the Entire review agent for the command model in Phase 2.
+- `easel doctor` (verifies Node.js >= 22, dependencies, `.dev.vars` / env providers, and Python/Manim status)
+- `npm run typecheck` (TypeScript compilation across client, shared, and worker)
+- `npm test` (37 unit, CLI, and sandbox security tests in `tests/*.test.ts`)
+- `npm run build` (Vite 8 Rolldown production client chunks and Worker bundle check)
+- `npm run check:controls -- http://127.0.0.1:5173` (115 Playwright control, slider, and contrast checks against `easel --no-open`)
+- `npm run check:e2e -- http://127.0.0.1:5173` (live multi-board canvas, graph/scene curve, follow-up Undo/Restore, and architecture E2E check)
 
 ## Writing
 
-Follow the `technical-writing` skill for docs, commit messages, and PR descriptions. Use no emojis and no em dashes in technical documents.
+Follow clear, direct technical writing for docs, commit messages, and PR descriptions. Use no emojis and no em dashes (U+2014) in technical documents.

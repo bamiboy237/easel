@@ -14,10 +14,16 @@ export function ChatHistoryGroupWithDiff({ group }: { group: ChatHistoryGroup })
 
 	// Undo and Restore go through the command log, so they keep newer human work.
 	const markItems = useCallback(
-		(change: (item: ChatHistoryActionItem) => ChatHistoryActionItem) => {
+		(
+			change: (item: ChatHistoryActionItem) => ChatHistoryActionItem,
+			extraMatch?: (item: ChatHistoryActionItem) => boolean
+		) => {
 			agent.chat.update((currentChatHistoryItems) =>
 				currentChatHistoryItems.map((historyItem) =>
-					historyItem.type === 'action' && items.includes(historyItem) ? change(historyItem) : historyItem
+					historyItem.type === 'action' &&
+					(items.includes(historyItem) || (extraMatch ? extraMatch(historyItem) : false))
+						? change(historyItem)
+						: historyItem
 				)
 			)
 		},
@@ -27,15 +33,19 @@ export function ChatHistoryGroupWithDiff({ group }: { group: ChatHistoryGroup })
 	// Revert every pass in this group.
 	const handleReject = useCallback(() => {
 		const passIds = [...new Set(items.map((item) => item.passId).filter((id) => id !== undefined))]
+		const passIdSet = new Set(passIds)
 		const commandIds = passIds.flatMap((passId) => agent.commands.getAgentCommandIds({ passId }))
 		const { commandId, kept } = agent.actions.showChange(() => agent.commands.revert(commandIds))
 		if (!commandId) return
-		markItems((item) => ({
-			...item,
-			acceptance: 'rejected',
-			revertCommandId: commandId,
-			keptRecordIds: kept.map((record) => record.id),
-		}))
+		markItems(
+			(item) => ({
+				...item,
+				acceptance: 'rejected',
+				revertCommandId: commandId,
+				keptRecordIds: kept.map((record) => record.id),
+			}),
+			(item) => item.passId !== undefined && passIdSet.has(item.passId)
+		)
 	}, [items, agent.commands, agent.actions, markItems])
 
 	// Restore what the last revert undid.
@@ -43,12 +53,15 @@ export function ChatHistoryGroupWithDiff({ group }: { group: ChatHistoryGroup })
 		const revertCommandId = items.find((item) => item.revertCommandId)?.revertCommandId
 		if (!revertCommandId) return
 		const { kept } = agent.actions.showChange(() => agent.commands.revert([revertCommandId], 'restore'))
-		markItems((item) => ({
-			...item,
-			acceptance: 'accepted',
-			revertCommandId: undefined,
-			keptRecordIds: kept.map((record) => record.id),
-		}))
+		markItems(
+			(item) => ({
+				...item,
+				acceptance: 'accepted',
+				revertCommandId: undefined,
+				keptRecordIds: kept.map((record) => record.id),
+			}),
+			(item) => item.revertCommandId === revertCommandId
+		)
 	}, [items, agent.commands, agent.actions, markItems])
 
 	const keptIds = useMemo(() => [...new Set(items.flatMap((item) => item.keptRecordIds ?? []))], [items])

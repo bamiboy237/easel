@@ -412,20 +412,22 @@ export function abortError() {
 function sleep(ms: number, signal: AbortSignal) {
 	return new Promise<void>((resolve, reject) => {
 		if (signal.aborted) return reject(abortError())
-		const timer = setTimeout(resolve, ms)
-		signal.addEventListener(
-			'abort',
-			() => {
-				clearTimeout(timer)
-				reject(abortError())
-			},
-			{ once: true }
-		)
+		const onAbort = () => {
+			clearTimeout(timer)
+			reject(abortError())
+		}
+		const timer = setTimeout(() => {
+			signal.removeEventListener('abort', onAbort)
+			resolve()
+		}, ms)
+		signal.addEventListener('abort', onAbort, { once: true })
 	})
 }
 
 async function toDataUrl(url: string, signal: AbortSignal): Promise<string> {
-	const bytes = new Uint8Array(await (await fetch(url, { signal })).arrayBuffer())
+	const response = await fetch(url, { signal })
+	if (!response.ok) throw new Error(`HTTP ${response.status} loading frame`)
+	const bytes = new Uint8Array(await response.arrayBuffer())
 	let binary = ''
 	for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
 	return `data:image/png;base64,${btoa(binary)}`

@@ -25,7 +25,7 @@ import { CustomHelperButtons } from './components/CustomHelperButtons'
 import { MarkChip, MarkComposer } from './components/MarkComposer'
 import { PartControls } from './components/PartControls'
 import { VoiceControl } from './components/VoiceControl'
-import { isReferenceBoard, ReferenceBoardLoader } from './components/ReferenceBoard'
+import { boardId, isReferenceBoard, ReferenceBoardLoader } from './components/ReferenceBoard'
 import { paperTheme } from './theme/paperTheme'
 import { AgentHighlightOverlayUtil } from './overlays/AgentHighlightOverlayUtil'
 import { MarkOverlayUtil } from './overlays/MarkOverlayUtil'
@@ -141,7 +141,7 @@ function App() {
 				<div className="tldraw-canvas">
 					<Tldraw
 						// The reference board is not persisted, so it never overwrites the user's saved board.
-						persistenceKey={isReferenceBoard ? undefined : 'tldraw-agent-demo'}
+						persistenceKey={isReferenceBoard ? undefined : boardId === 'default' ? 'tldraw-agent-demo' : `easel-board-${boardId}`}
 						tools={tools}
 						shapeUtils={shapeUtils}
 						bindingUtils={bindingUtils}

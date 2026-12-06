@@ -68,19 +68,35 @@ function rms(samples: Float32Array): number {
 class MicCapture {
 	stream: MediaStream | null = null
 	context: AudioContext | null = null
+	private node: AudioWorkletNode | null = null
+	private source: MediaStreamAudioSourceNode | null = null
 	private pending = new Float32Array(0)
+	private stopped = false
 
 	constructor(private onChunk: (chunk: Float32Array) => void) {}
 
 	async start(stream?: MediaStream) {
-		this.stream = stream ?? (await navigator.mediaDevices.getUserMedia({ audio: MIC_CONSTRAINTS }))
-		this.context = new AudioContext({ sampleRate: VOICE_SAMPLE_RATE })
+		this.stopped = false
+		const ownedStream = !stream
+		const captured = stream ?? (await navigator.mediaDevices.getUserMedia({ audio: MIC_CONSTRAINTS }))
+		if (this.stopped) {
+			if (ownedStream) captured.getTracks().forEach((track) => track.stop())
+			return
+		}
+		this.stream = captured
+		const ctx = (this.context = new AudioContext({ sampleRate: VOICE_SAMPLE_RATE }))
 		const url = URL.createObjectURL(new Blob([WORKLET], { type: 'application/javascript' }))
-		await this.context.audioWorklet.addModule(url)
-		URL.revokeObjectURL(url)
-		const source = this.context.createMediaStreamSource(this.stream)
-		const node = new AudioWorkletNode(this.context, 'easel-voice-capture')
-		node.port.onmessage = (event) => this.push(event.data as Float32Array)
+		try {
+			await ctx.audioWorklet.addModule(url)
+		} finally {
+			URL.revokeObjectURL(url)
+		}
+		if (this.stopped || this.context !== ctx) return
+		const source = (this.source = ctx.createMediaStreamSource(this.stream))
+		const node = (this.node = new AudioWorkletNode(ctx, 'easel-voice-capture'))
+		node.port.onmessage = (event) => {
+			if (!this.stopped) this.push(event.data as Float32Array)
+		}
 		source.connect(node)
 	}
 
@@ -97,8 +113,19 @@ class MicCapture {
 	}
 
 	stop(stopTracks = true) {
+		this.stopped = true
+		if (this.node) {
+			this.node.port.onmessage = null
+			try { this.node.disconnect() } catch {}
+			this.node = null
+		}
+		if (this.source) {
+			try { this.source.disconnect() } catch {}
+			this.source = null
+		}
 		if (stopTracks) this.stream?.getTracks().forEach((track) => track.stop())
 		this.stream = null
+		this.pending = new Float32Array(0)
 		void this.context?.close().catch(() => {})
 		this.context = null
 	}
@@ -136,7 +163,9 @@ export class WebRtcTransport implements RealtimeTransport {
 	private dc: RTCDataChannel | null = null
 	private audio: HTMLAudioElement | null = null
 	private mic: MicCapture | null = null
+	private stream: MediaStream | null = null
 	private track: MediaStreamTrack | null = null
+	private abort = new AbortController()
 	private playing: { itemId: string | null; responseId: string | null; at: number } | null = null
 	private starts = new Map<string, number>()
 	private discarded = new Set<string>()
@@ -149,16 +178,28 @@ export class WebRtcTransport implements RealtimeTransport {
 		this.audio = document.createElement('audio')
 		this.audio.autoplay = true
 		pc.ontrack = (event) => {
-			if (this.audio) this.audio.srcObject = event.streams[0]
+			if (!this.closed && this.audio) this.audio.srcObject = event.streams[0]
 		}
 		const stream = await navigator.mediaDevices.getUserMedia({ audio: MIC_CONSTRAINTS })
-		this.track = stream.getAudioTracks()[0]
-		pc.addTrack(this.track, stream)
+		if (this.closed) {
+			stream.getTracks().forEach((t) => t.stop())
+			throw new Error('Voice closed while connecting')
+		}
+		this.stream = stream
+		this.track = stream.getAudioTracks()[0] ?? null
+		if (this.track) pc.addTrack(this.track, stream)
 		// The same microphone, measured here for the level the app uses to hear the user start talking.
 		this.mic = new MicCapture((chunk) => this.handlers.onMicLevel(rms(chunk)))
 		await this.mic.start(stream)
+		if (this.closed) throw new Error('Voice closed while connecting')
 		const dc = (this.dc = pc.createDataChannel('oai-events'))
-		dc.onmessage = (event) => this.handleEvent(JSON.parse(event.data as string))
+		dc.onmessage = (event) => {
+			try {
+				this.handleEvent(JSON.parse(event.data as string))
+			} catch (err) {
+				console.warn('Invalid WebRTC voice message:', err)
+			}
+		}
 		dc.onclose = () => this.close()
 		const offer = await pc.createOffer()
 		await pc.setLocalDescription(offer)
@@ -166,23 +207,28 @@ export class WebRtcTransport implements RealtimeTransport {
 			method: 'POST',
 			body: offer.sdp,
 			headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/sdp' },
+			signal: this.abort.signal,
 		})
 		if (!response.ok) throw new Error(`WebRTC session ${response.status}`)
-		await pc.setRemoteDescription({ type: 'answer', sdp: await response.text() })
+		const answerSdp = await response.text()
+		if (this.closed) throw new Error('Voice closed while connecting')
+		await pc.setRemoteDescription({ type: 'answer', sdp: answerSdp })
 		await new Promise<void>((resolve, reject) => {
-			const timer = setTimeout(() => reject(new Error('WebRTC did not connect')), this.connectTimeoutMs)
+			if (this.closed) return reject(new Error('Voice closed'))
+			const settle = (fn: () => void) => {
+				clearTimeout(timer)
+				this.abort.signal.removeEventListener('abort', onAbort)
+				fn()
+			}
+			const onAbort = () => settle(() => reject(new Error('Voice closed')))
+			const timer = setTimeout(() => settle(() => reject(new Error('WebRTC did not connect'))), this.connectTimeoutMs)
+			this.abort.signal.addEventListener('abort', onAbort, { once: true })
 			const check = () => {
-				if (dc.readyState === 'open') {
-					clearTimeout(timer)
-					resolve()
-				}
+				if (dc.readyState === 'open') settle(resolve)
 			}
 			dc.onopen = check
 			pc.onconnectionstatechange = () => {
-				if (pc.connectionState === 'failed') {
-					clearTimeout(timer)
-					reject(new Error('WebRTC failed'))
-				}
+				if (pc.connectionState === 'failed' || pc.connectionState === 'closed') settle(() => reject(new Error('WebRTC failed')))
 			}
 			check()
 		})
@@ -246,11 +292,29 @@ export class WebRtcTransport implements RealtimeTransport {
 	close() {
 		if (this.closed) return
 		this.closed = true
+		this.abort.abort()
 		this.mic?.stop()
-		this.track?.stop()
-		this.dc?.close()
-		this.pc?.close()
-		if (this.audio) this.audio.srcObject = null
+		this.stream?.getTracks().forEach((t) => t.stop())
+		this.stream = null
+		this.track = null
+		if (this.dc) {
+			this.dc.onmessage = null
+			this.dc.onopen = null
+			this.dc.onclose = null
+			try { this.dc.close() } catch {}
+		}
+		if (this.pc) {
+			this.pc.ontrack = null
+			this.pc.onconnectionstatechange = null
+			try { this.pc.close() } catch {}
+		}
+		if (this.audio) {
+			this.audio.pause()
+			this.audio.srcObject = null
+			this.audio = null
+		}
+		this.starts.clear()
+		this.discarded.clear()
 		this.handlers.onClose()
 	}
 }
@@ -272,13 +336,14 @@ export class WebSocketTransport implements RealtimeTransport {
 	private current: string | null = null
 	private discarded = new Set<string>()
 	private endTimer: ReturnType<typeof setTimeout> | null = null
+	private abort = new AbortController()
 	private closed = false
 
 	constructor(private handlers: TransportHandlers) {}
 
 	async connect(key: string) {
-		this.out = new AudioContext({ sampleRate: VOICE_SAMPLE_RATE })
-		void this.out.resume().catch(() => {})
+		const out = (this.out = new AudioContext({ sampleRate: VOICE_SAMPLE_RATE }))
+		void out.resume().catch(() => {})
 		this.mic = new MicCapture((chunk) => {
 			this.handlers.onMicLevel(rms(chunk))
 			if (this.micOpen && this.ws?.readyState === WebSocket.OPEN) {
@@ -289,19 +354,28 @@ export class WebSocketTransport implements RealtimeTransport {
 			'realtime',
 			`openai-insecure-api-key.${key}`,
 		]))
-		ws.onmessage = (event) => this.handleEvent(JSON.parse(event.data as string))
+		ws.onmessage = (event) => {
+			try {
+				this.handleEvent(JSON.parse(event.data as string))
+			} catch (err) {
+				console.warn('Invalid WebSocket voice message:', err)
+			}
+		}
 		ws.onclose = () => this.close()
 		await new Promise<void>((resolve, reject) => {
-			const timer = setTimeout(() => reject(new Error('voice connection timed out')), 8000)
-			ws.onopen = () => {
+			if (this.closed) return reject(new Error('Voice closed'))
+			const settle = (fn: () => void) => {
 				clearTimeout(timer)
-				resolve()
+				this.abort.signal.removeEventListener('abort', onAbort)
+				fn()
 			}
-			ws.onerror = () => {
-				clearTimeout(timer)
-				reject(new Error('voice connection failed'))
-			}
+			const onAbort = () => settle(() => reject(new Error('Voice closed')))
+			const timer = setTimeout(() => settle(() => reject(new Error('voice connection timed out'))), 8000)
+			this.abort.signal.addEventListener('abort', onAbort, { once: true })
+			ws.onopen = () => settle(resolve)
+			ws.onerror = () => settle(() => reject(new Error('voice connection failed')))
 		})
+		if (this.closed) throw new Error('Voice closed while connecting')
 		await this.mic.start()
 	}
 
@@ -364,16 +438,16 @@ export class WebSocketTransport implements RealtimeTransport {
 			if (item) playedMs = Math.max(0, Math.min(this.nextTime, out.currentTime) - item.startCtx) * 1000
 		}
 		for (const source of this.sources) {
-			try {
-				source.stop()
-			} catch {
-				// Already stopped.
-			}
+			source.onended = null
+			try { source.stop() } catch {}
 		}
 		this.sources.clear()
 		this.nextTime = out?.currentTime ?? 0
 		this.current = null
-		if (this.endTimer) clearTimeout(this.endTimer)
+		if (this.endTimer) {
+			clearTimeout(this.endTimer)
+			this.endTimer = null
+		}
 		if (itemId) this.handlers.onPlaybackEnd()
 		return { itemId, playedMs: Math.round(playedMs) }
 	}
@@ -387,23 +461,37 @@ export class WebSocketTransport implements RealtimeTransport {
 	}
 
 	isPlaying() {
-		return !!this.out && this.out.currentTime < this.nextTime
+		return !!this.out && (this.current !== null || this.sources.size > 0) && this.out.currentTime < this.nextTime
 	}
 
 	close() {
 		if (this.closed) return
 		this.closed = true
+		this.abort.abort()
 		this.mic?.stop()
 		for (const source of this.sources) {
-			try {
-				source.stop()
-			} catch {
-				// Already stopped.
-			}
+			source.onended = null
+			try { source.stop() } catch {}
 		}
-		if (this.endTimer) clearTimeout(this.endTimer)
+		this.sources.clear()
+		if (this.endTimer) {
+			clearTimeout(this.endTimer)
+			this.endTimer = null
+		}
 		void this.out?.close().catch(() => {})
-		if (this.ws && this.ws.readyState <= WebSocket.OPEN) this.ws.close()
+		this.out = null
+		if (this.ws) {
+			this.ws.onopen = null
+			this.ws.onmessage = null
+			this.ws.onerror = null
+			this.ws.onclose = null
+			if (this.ws.readyState <= WebSocket.OPEN) {
+				try { this.ws.close() } catch {}
+			}
+			this.ws = null
+		}
+		this.items.clear()
+		this.discarded.clear()
 		this.handlers.onClose()
 	}
 }

@@ -1,8 +1,6 @@
 import { DurableObject } from 'cloudflare:workers'
 import { AutoRouter, error } from 'itty-router'
-import { AgentAction } from '../../shared/types/AgentAction'
 import { AgentPrompt } from '../../shared/types/AgentPrompt'
-import { Streaming } from '../../shared/types/Streaming'
 import { Environment } from '../environment'
 import { AgentService } from './AgentService'
 
@@ -11,7 +9,7 @@ export class AgentDurableObject extends DurableObject<Environment> {
 
 	constructor(ctx: DurableObjectState, env: Environment) {
 		super(ctx, env)
-		this.service = new AgentService(this.env) // swap this with your own service
+		this.service = new AgentService(this.env)
 	}
 
 	private readonly router = AutoRouter({
@@ -21,56 +19,46 @@ export class AgentDurableObject extends DurableObject<Environment> {
 		},
 	}).post('/stream', (request) => this.stream(request))
 
-	// `fetch` is the entry point for all requests to the Durable Object
 	override fetch(request: Request): Response | Promise<Response> {
 		return this.router.fetch(request)
 	}
 
-	/**
-	 * Stream changes from the model.
-	 *
-	 * @param request - The request object containing the prompt.
-	 * @returns A Promise that resolves to a Response object containing the streamed changes.
-	 */
 	private async stream(request: Request): Promise<Response> {
 		const encoder = new TextEncoder()
-		const { readable, writable } = new TransformStream()
-		const writer = writable.getWriter()
+		const abort = new AbortController()
+		request.signal?.addEventListener('abort', () => abort.abort('Disconnected'), { once: true })
 
-		const response: { changes: Streaming<AgentAction>[] } = { changes: [] }
-
-		;(async () => {
-			try {
-				const prompt = (await request.json()) as AgentPrompt
-
-				for await (const change of this.service.stream(prompt)) {
-					response.changes.push(change)
-					const data = `data: ${JSON.stringify(change)}\n\n`
-					await writer.write(encoder.encode(data))
-					await writer.ready
-				}
-				await writer.close()
-			} catch (error: any) {
-				console.error('Stream error:', error)
-
-				// Send error through the stream
-				const errorData = `data: ${JSON.stringify({ error: error.message })}\n\n`
+		const prompt = (await request.json()) as AgentPrompt
+		const body = new ReadableStream<Uint8Array>({
+			start: async (controller) => {
 				try {
-					await writer.write(encoder.encode(errorData))
-					await writer.close()
-				} catch (writeError) {
-					await writer.abort(writeError)
+					for await (const change of this.service.stream(prompt, abort.signal)) {
+						if (abort.signal.aborted) break
+						controller.enqueue(encoder.encode(`data: ${JSON.stringify(change)}\n\n`))
+					}
+					if (!abort.signal.aborted) controller.close()
+				} catch (err: unknown) {
+					if (abort.signal.aborted) return
+					const message = err instanceof Error ? err.message : String(err)
+					try {
+						controller.enqueue(encoder.encode(`data: ${JSON.stringify({ error: message })}\n\n`))
+						controller.close()
+					} catch {
+						// Ignore closed stream errors.
+					}
 				}
-			}
-		})()
+			},
+			cancel(reason) {
+				abort.abort(reason ?? 'Cancelled')
+			},
+		})
 
-		return new Response(readable, {
+		return new Response(body, {
 			headers: {
 				'Content-Type': 'text/event-stream',
 				'Cache-Control': 'no-cache, no-transform',
 				Connection: 'keep-alive',
 				'X-Accel-Buffering': 'no',
-				'Transfer-Encoding': 'chunked',
 			},
 		})
 	}

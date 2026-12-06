@@ -114,7 +114,26 @@ export function isAiOrigin(origin: CommandOrigin): boolean {
 const OVERLAP_TOLERANCE = 2
 
 function sameValue(a: unknown, b: unknown): boolean {
-	return a === b || JSON.stringify(a) === JSON.stringify(b)
+	if (a === b) return true
+	if (typeof a === 'number' && typeof b === 'number') return Number.isNaN(a) && Number.isNaN(b)
+	if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false
+	if (Array.isArray(a) || Array.isArray(b)) {
+		if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false
+		for (let i = 0; i < a.length; i++) {
+			if (!sameValue(a[i], b[i])) return false
+		}
+		return true
+	}
+	const objA = a as Record<string, unknown>
+	const objB = b as Record<string, unknown>
+	const keysA = Object.keys(objA)
+	const keysB = Object.keys(objB)
+	if (keysA.length !== keysB.length) return false
+	for (const key of keysA) {
+		if (!Object.prototype.hasOwnProperty.call(objB, key)) return false
+		if (!sameValue(objA[key], objB[key])) return false
+	}
+	return true
 }
 
 /**
@@ -164,7 +183,7 @@ function mergeBack<R extends TLRecord>(before: R, after: R, current: R): { recor
 		const result = { ...c }
 		const keys = new Set([...Object.keys(b ?? {}), ...Object.keys(a ?? {})])
 		for (const key of keys) {
-			if (key === 'id' || key === 'typeName') continue
+			if (depth === 0 && (key === 'id' || key === 'typeName')) continue
 			if (sameValue(b?.[key], a?.[key])) continue
 			if (sameValue(c?.[key], a?.[key])) {
 				if (b && key in b) result[key] = b[key]
@@ -291,7 +310,11 @@ export class BoardCommandManager {
 			if (parsed.success) restored.push(parsed.data)
 			else console.warn('Skipped a stored command that does not match the schema.', parsed.error)
 		}
-		this.rev = Math.max(0, ...restored.map((command) => command.rev ?? 0))
+		let maxRev = 0
+		for (const command of restored) {
+			if ((command.rev ?? 0) > maxRev) maxRev = command.rev!
+		}
+		this.rev = maxRev
 		this.humanRevs.clear()
 		this.humanPathRevs.clear()
 		this.humanRemovedRevs.clear()
@@ -334,7 +357,6 @@ export class BoardCommandManager {
 			throw new Error(`An ${origin} command must carry the board revision it was based on.`)
 		}
 		const checksProtection = isAiOrigin(origin)
-		const overlapsBefore = checksProtection ? this.getProtectedOverlaps(allowedShapeIds) : new Set<string>()
 		const previousOrigin = this.executingOrigin
 		this.executingOrigin = origin
 		let changes: RecordsDiff<TLRecord>
@@ -355,8 +377,36 @@ export class BoardCommandManager {
 			return { status: 'rejected', reason: 'stale', changes: emptyChanges(), staleRecordIds }
 		}
 
+		const getUpdatedOverlapsBefore = (candidates: Map<TLShapeId, TLShape[]>): Set<string> => {
+			const beforePairs = new Set<string>()
+			if (candidates.size === 0 || Object.keys(changes.updated).length === 0) return beforePairs
+			const beforeRootBounds = new Map<string, Box | undefined>()
+			this.withoutRecording(() => {
+				this.editor.store.applyDiff(reverseRecordsDiff(changes), { runCallbacks: false })
+				try {
+					for (const [id, candidateRoots] of candidates) {
+						const beforeBounds = this.editor.getShapePageBounds(id)
+						if (!beforeBounds) continue
+						for (const root of candidateRoots) {
+							let rootBounds = beforeRootBounds.get(root.id)
+							if (!beforeRootBounds.has(root.id)) {
+								rootBounds = this.editor.getShapePageBounds(root)
+								beforeRootBounds.set(root.id, rootBounds)
+							}
+							if (rootBounds && overlaps(beforeBounds, rootBounds)) {
+								beforePairs.add(`${id}|${root.id}`)
+							}
+						}
+					}
+				} finally {
+					this.editor.store.applyDiff(changes, { runCallbacks: false })
+				}
+			})
+			return beforePairs
+		}
+
 		const protectedRecordIds = checksProtection
-			? this.getProtectedViolations(changes, allowedShapeIds, overlapsBefore)
+			? this.getProtectedViolations(changes, allowedShapeIds, getUpdatedOverlapsBefore)
 			: []
 		if (protectedRecordIds.length > 0) {
 			rollBack()
@@ -438,13 +488,24 @@ export class BoardCommandManager {
 				lastRev.set(id, Math.max(lastRev.get(id) ?? 0, command.rev ?? 0))
 			}
 		}
-		const firstRev = Math.min(...reverted.map((c) => c.rev ?? 0))
-		const later = history.filter((c) => c.status === 'applied' && !ids.has(c.commandId))
+		let firstRev = Infinity
+		for (const c of reverted) {
+			const r = c.rev ?? 0
+			if (r < firstRev) firstRev = r
+		}
+		if (!Number.isFinite(firstRev)) firstRev = 0
+		const laterHumanEdits = history.filter(
+			(c) =>
+				c.status === 'applied' &&
+				!ids.has(c.commandId) &&
+				isHumanCommand(c.origin, c.type) &&
+				c.type !== 'revert' &&
+				c.type !== 'restore'
+		)
 		// Other reverts and restores are not edits, so reverting passes in any order
 		// gives the same result.
-		const isHumanEdit = (c: BoardCommand) => isHumanCommand(c.origin, c.type) && c.type !== 'revert' && c.type !== 'restore'
 		const humanChangedSince = (id: string, rev: number) =>
-			later.some((c) => isHumanEdit(c) && (c.rev ?? 0) > rev && touches(c, id))
+			laterHumanEdits.some((c) => (c.rev ?? 0) > rev && touches(c, id))
 
 		const diff = squashRecordDiffs(reverted.map((c) => c.payload as RecordsDiff<TLRecord>))
 		const kept: KeptRecord[] = []
@@ -454,25 +515,53 @@ export class BoardCommandManager {
 		const restoreShapes: TLShape[] = []
 		const restoreOthers: TLRecord[] = []
 
-		for (const record of Object.values(diff.added)) {
+		const keptAddedShapes = new Set<string>()
+		const addedRecords = Object.values(diff.added)
+		for (const record of addedRecords) {
+			if (record.typeName !== 'shape') continue
+			const current = editor.store.get(record.id)
+			if (!current || current.typeName !== 'shape') continue
+			if (humanChangedSince(record.id, lastRev.get(record.id) ?? firstRev)) {
+				kept.push({ id: record.id, reason: 'edited' })
+				keptAddedShapes.add(record.id)
+				continue
+			}
+			const connected = editor
+				.getBindingsInvolvingShape(current.id)
+				.some((binding: TLBinding) => !(binding.id in diff.added) && humanChangedSince(binding.id, firstRev))
+			if (connected) {
+				kept.push({ id: record.id, reason: 'connected' })
+				keptAddedShapes.add(record.id)
+				continue
+			}
+			toDelete.push(current.id)
+		}
+
+		const deletingSet = new Set<string>(toDelete)
+		for (const record of addedRecords) {
+			if (record.typeName === 'shape') continue
 			const current = editor.store.get(record.id)
 			if (!current) continue
 			if (humanChangedSince(record.id, lastRev.get(record.id) ?? firstRev)) {
 				kept.push({ id: record.id, reason: 'edited' })
 				continue
 			}
-			if (current.typeName === 'shape') {
-				const connected = editor
-					.getBindingsInvolvingShape(current.id)
-					.some((binding: TLBinding) => !(binding.id in diff.added) && humanChangedSince(binding.id, firstRev))
-				if (connected) {
-					kept.push({ id: record.id, reason: 'connected' })
+			if (current.typeName === 'binding') {
+				const binding = current as TLBinding
+				if (
+					shouldPreserveAddedBinding({
+						fromId: binding.fromId,
+						toId: binding.toId,
+						fromExists: editor.store.has(binding.fromId),
+						toExists: editor.store.has(binding.toId),
+						deletingIds: deletingSet,
+						keptAddedShapeIds: keptAddedShapes,
+					})
+				) {
 					continue
 				}
-				toDelete.push(current.id)
-			} else {
-				toRemove.push(current.id)
 			}
+			toRemove.push(current.id)
 		}
 
 		for (const [before, after] of Object.values(diff.updated)) {
@@ -498,10 +587,10 @@ export class BoardCommandManager {
 		const apply = () => {
 			whileRestoringRecords(() => editor.run(
 				() => {
+					const restoring = new Set<string>(restoreShapes.map((shape) => shape.id))
+					const pageId = editor.getCurrentPageId()
 					// Restore deleted shapes first, so updates and bindings can refer to them.
 					if (restoreShapes.length > 0) {
-						const restoring = new Set<string>(restoreShapes.map((shape) => shape.id))
-						const pageId = editor.getCurrentPageId()
 						editor.store.put(
 							restoreShapes.map((shape) =>
 								restoring.has(shape.parentId) || editor.store.has(shape.parentId)
@@ -510,7 +599,16 @@ export class BoardCommandManager {
 							)
 						)
 					}
-					if (toPut.length > 0) editor.store.put(toPut)
+					if (toPut.length > 0) {
+						editor.store.put(
+							toPut.map((record) => {
+								if (record.typeName !== 'shape') return record
+								return restoring.has(record.parentId) || editor.store.has(record.parentId)
+									? record
+									: { ...record, parentId: pageId }
+							})
+						)
+					}
 					if (toDelete.length > 0) {
 						// Keep shapes that are not being reverted, such as the user's own note
 						// inside an agent frame, where they are on the page.
@@ -559,11 +657,11 @@ export class BoardCommandManager {
 	getProtector(id: string, lookup: ShapeLookup = this.currentShape): TLShape | undefined {
 		const shape = lookup(id)
 		if (!shape) return undefined
-		if (getShapeCreator(shape) === 'user') return shape
+		let protector = getShapeCreator(shape) === 'user' ? shape : undefined
 		for (let parent = lookup(shape.parentId); parent; parent = lookup(parent.parentId)) {
-			if (parent.type === 'frame' && getShapeCreator(parent) === 'user') return parent
+			if (parent.type === 'frame' && getShapeCreator(parent) === 'user') protector = parent
 		}
-		return undefined
+		return protector
 	}
 
 	// Preview updates and their replacements are not separate commands.
@@ -607,24 +705,6 @@ export class BoardCommandManager {
 		})
 	}
 
-	// Pairs of an unprotected shape and a protected root that already overlap, so
-	// that an agent can keep editing a shape the user placed their work on.
-	private getProtectedOverlaps(allowed: ReadonlySet<string>): Set<string> {
-		const pairs = new Set<string>()
-		const roots = this.getProtectedRoots(allowed)
-		if (roots.length === 0) return pairs
-		const rootBounds = roots.map((root) => [root, this.editor.getShapePageBounds(root)] as const)
-		for (const shape of this.editor.getCurrentPageShapes()) {
-			if (this.getProtector(shape.id)) continue
-			const bounds = this.editor.getShapePageBounds(shape)
-			if (!bounds) continue
-			for (const [root, other] of rootBounds) {
-				if (other && overlaps(bounds, other)) pairs.add(`${shape.id}|${root.id}`)
-			}
-		}
-		return pairs
-	}
-
 	/**
 	 * True when a change to an annotation, a mark or a thread, came from following
 	 * its target: one of the shapes it is bound to, or a shape holding one, changed
@@ -649,7 +729,7 @@ export class BoardCommandManager {
 	private getProtectedViolations(
 		changes: RecordsDiff<TLRecord>,
 		allowed: ReadonlySet<string>,
-		overlapsBefore: ReadonlySet<string>
+		getUpdatedOverlapsBefore: (candidates: Map<TLShapeId, TLShape[]>) => ReadonlySet<string>
 	): string[] {
 		const { editor } = this
 		const after = this.currentShape
@@ -663,10 +743,12 @@ export class BoardCommandManager {
 			return record?.typeName === 'shape' ? record : undefined
 		}
 		const violations = new Set<string>()
-		const check = (id: string, lookup: ShapeLookup) => {
+		const check = (id: string, lookup: ShapeLookup): 'clear' | 'allowed' | 'violated' => {
 			const protector = this.getProtector(id, lookup)
-			if (protector && !this.isAllowed(id, allowed, lookup)) violations.add(protector.id)
-			return protector
+			if (!protector) return 'clear'
+			if (this.isAllowed(id, allowed, lookup)) return 'allowed'
+			violations.add(protector.id)
+			return 'violated'
 		}
 
 		const placed: TLShapeId[] = []
@@ -675,15 +757,18 @@ export class BoardCommandManager {
 		}
 		for (const record of Object.values(changes.added)) {
 			if (record.typeName !== 'shape') continue
-			if (!check(record.id, after)) placed.push(record.id)
+			if (check(record.id, after) !== 'violated') placed.push(record.id)
 		}
 		for (const [prev, next] of Object.values(changes.updated)) {
 			if (next.typeName !== 'shape' || prev.typeName !== 'shape') continue
 			// A mark or thread that followed its target in this same command is not an edit.
 			if (this.followedTarget(prev as TLShape, next as TLShape, changes)) continue
-			// A protected shape, or a shape moved into a user region.
-			if (check(next.id, before) || check(next.id, after)) continue
-			placed.push(next.id)
+			// Check both before and after protection (even allowed shapes cannot move into unallowed regions).
+			const beforeStatus = check(next.id, before)
+			const afterStatus = check(next.id, after)
+			if (beforeStatus !== 'violated' && afterStatus !== 'violated') {
+				placed.push(next.id)
+			}
 			// Moving a shape moves what is inside it.
 			const moved =
 				prev.x !== next.x ||
@@ -699,6 +784,10 @@ export class BoardCommandManager {
 		// Covering protected shapes: a new shape, or an edited one that newly overlaps.
 		const roots = this.getProtectedRoots(allowed)
 		if (placed.length > 0 && roots.length > 0) {
+			const rootBounds = new Map<string, Box | undefined>(
+				roots.map((root) => [root.id, editor.getShapePageBounds(root)])
+			)
+			const updatedOverlapCandidates = new Map<TLShapeId, TLShape[]>()
 			for (const id of placed) {
 				const bounds = editor.getShapePageBounds(id)
 				if (!bounds) continue
@@ -706,11 +795,26 @@ export class BoardCommandManager {
 				const bound = new Set<string>(
 					editor.getBindingsFromShape(id, 'arrow').map((binding) => binding.toId)
 				)
+				const isUpdated = id in changes.updated
 				for (const root of roots) {
-					if (ancestors.has(root.id) || bound.has(root.id)) continue
-					if (id in changes.updated && overlapsBefore.has(`${id}|${root.id}`)) continue
-					const other = editor.getShapePageBounds(root)
-					if (other && overlaps(bounds, other)) violations.add(root.id)
+					if (root.id === id || ancestors.has(root.id) || bound.has(root.id)) continue
+					const other = rootBounds.get(root.id)
+					if (!other || !overlaps(bounds, other)) continue
+					if (isUpdated) {
+						const list = updatedOverlapCandidates.get(id)
+						if (list) list.push(root)
+						else updatedOverlapCandidates.set(id, [root])
+					} else {
+						violations.add(root.id)
+					}
+				}
+			}
+			if (updatedOverlapCandidates.size > 0) {
+				const overlapsBefore = getUpdatedOverlapsBefore(updatedOverlapCandidates)
+				for (const [id, candidateRoots] of updatedOverlapCandidates) {
+					for (const root of candidateRoots) {
+						if (!overlapsBefore.has(`${id}|${root.id}`)) violations.add(root.id)
+					}
 				}
 			}
 		}
@@ -857,11 +961,13 @@ export class BoardCommandManager {
 			createdAt: Date.now(),
 		})
 		if (!rejected) {
-			for (const record of Object.values(command.payload.added)) {
-				store.schema.validateRecord(store, record, 'createRecord', null)
-			}
-			for (const [before, after] of Object.values(command.payload.updated)) {
-				store.schema.validateRecord(store, after, 'updateRecord', before)
+			if (isAiOrigin(origin)) {
+				for (const record of Object.values(command.payload.added)) {
+					store.schema.validateRecord(store, record, 'createRecord', null)
+				}
+				for (const [before, after] of Object.values(command.payload.updated)) {
+					store.schema.validateRecord(store, after, 'updateRecord', before)
+				}
 			}
 			this.rev++
 			if (isHumanCommand(origin, type)) {
@@ -881,10 +987,13 @@ const RESIZE_PROPS = new Set(['segments', 'scale', 'scaleX', 'scaleY'])
 function onlyMovedOrResized(prev: TLShape, next: TLShape): boolean {
 	const { x: _px, y: _py, props: prevProps, ...prevRest } = prev
 	const { x: _nx, y: _ny, props: nextProps, ...nextRest } = next
-	if (JSON.stringify(prevRest) !== JSON.stringify(nextRest)) return false
+	if (!sameValue(prevRest, nextRest)) return false
 	const a = prevProps as Record<string, unknown>
 	const b = nextProps as Record<string, unknown>
-	return Object.keys({ ...a, ...b }).every((key) => RESIZE_PROPS.has(key) || JSON.stringify(a[key]) === JSON.stringify(b[key]))
+	for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) {
+		if (!RESIZE_PROPS.has(key) && !sameValue(a[key], b[key])) return false
+	}
+	return true
 }
 
 function normalizeText(text: string): string {
@@ -893,10 +1002,11 @@ function normalizeText(text: string): string {
 
 /** Words that ask for a change to existing text, not only additions. */
 const EDIT_TEXT_WORDS =
-	/\b(re-?name|re-?title|re-?label|re-?word|re-?write|re-?phrase|replace|edit|fix|correct|typos?|spelling|shorten|simplify|translate|reformat|capitali[sz]e|clearer|delete|remove|erase|clear|change (?:the |its |this |that |my |their )?(?:text|label|title|name|wording|words|caption|heading)s?|update (?:the |its |this |that |my )?(?:text|label|title|name|wording|caption|heading)s?)\b/i
+	/\b(re-?name|re-?title|re-?label|re-?word|re-?write|re-?phrase|replace|edit|correct|typos?|spelling|shorten|simplify|translate|reformat|capitali[sz]e|delete|remove|erase|(?:fix|clear|change|update) (?:the |its |this |that |my |their |these )?(?:typos?|spelling|text|label|title|name|wording|words|caption|heading)s?)\b/i
 
 /** Words that ask to delete a shape. */
-const DELETE_WORDS = /\b(delete|remove|erase|clear|get rid of|throw away|drop)\b/i
+const DELETE_WORDS =
+	/\b(delete|remove|erase|get rid of|throw away|clear (?:the )?(?:board|canvas|everything|all|shapes?|drawings?|selections?)|drop (?:the |this |that |these |those )?(?:shapes?|box(?:es)?|circles?|nodes?|labels?|arrows?|notes?|drawings?|frames?|items?|selections?))\b/i
 
 export function asksToEditText(userText: string): boolean {
 	return EDIT_TEXT_WORDS.test(userText)
@@ -904,4 +1014,28 @@ export function asksToEditText(userText: string): boolean {
 
 export function asksToDelete(userText: string): boolean {
 	return DELETE_WORDS.test(userText)
+}
+
+export function shouldPreserveAddedBinding({
+	fromId,
+	toId,
+	fromExists,
+	toExists,
+	deletingIds,
+	keptAddedShapeIds,
+}: {
+	fromId: string
+	toId: string
+	fromExists: boolean
+	toExists: boolean
+	deletingIds: ReadonlySet<string>
+	keptAddedShapeIds: ReadonlySet<string>
+}): boolean {
+	return (
+		(keptAddedShapeIds.has(fromId) || keptAddedShapeIds.has(toId)) &&
+		fromExists &&
+		!deletingIds.has(fromId) &&
+		toExists &&
+		!deletingIds.has(toId)
+	)
 }

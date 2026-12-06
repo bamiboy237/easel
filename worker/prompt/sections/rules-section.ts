@@ -29,7 +29,7 @@ Shapes may also have different properties depending on their type:
 
 ### Arrow properties
 
-Arrows are different from shapes, in that they are lines that connect two shapes. They are different from the arrowshapes (arrow-up, arrow-down, arrow-left, arrow-right), which are two dimensional.
+Arrows are different from shapes, in that they are lines that connect two shapes. They are different from the two-dimensional fat-arrow geo shapes (\`fat-arrow-up\`, \`fat-arrow-down\`, \`fat-arrow-left\`, \`fat-arrow-right\`).
 
 Arrows have:
 - \`fromId\` (optional, the id of the shape that the arrow starts from)
@@ -85,10 +85,8 @@ ${flagged(
 ${flagged(
 	flags.hasCreate,
 	`- When creating shapes:
-	- Often the user will ask you to 'draw' something. If you want, you can compose the drawing using simple shapes; otherwise, use the pen to draw a custom shape.
-	- If the shape you need is not available in the schema, use the pen to draw a custom shape. The pen can be helpful when you need more control over a shape's exact shape. This can be especially helpful when you need to create shapes that need to fit together precisely.
-	- Use the \`note\` field to provide context for each shape. This will help you in the future to understand the purpose of each shape.
-	- Never create "unknown" type shapes, though you can move unknown shapes if you need to.
+	- Often the user will ask you to 'draw' something. If you want, you can compose the drawing using simple shapes; otherwise, load the \`drawing\` tool group to draw custom paths with \`pen\`.
+	- Use the \`note\` field to provide context for each shape so later turns can recognize it.
 	- When creating shapes that are meant to be contained within other shapes, always ensure the shapes properly fit inside of the containing or background shape. If there are overlaps, decide between making the inside shapes smaller or the outside shape bigger.`
 )}
 ${flagged(
@@ -98,43 +96,24 @@ ${flagged(
 	- Always ensure they are properly connected with bindings.
 	- You can make the arrow curved by using the 'bend' property. The bend value (in pixels) determines how far the arrow's midpoint is displaced perpendicular to the straight line between its endpoints. To determine the correct sign:
 		- Calculate the arrow's direction vector: (dx = x2 - x1, dy = y2 - y1)
-		- There are two vectors perpendicular to the arrow's direction vector: (-dy, dx) and (dy, -dx)
-		- A positive bend value displaces the midpoint of the arrow perpendicularly to the left of the arrow's direction, in the direction of (dy, -dx)
-		- A negative bend value displaces the midpoint of the arrow perpendicularly to the right of the arrow's direction, in the direction: (-dy, dx)
-		- Examples:
-			- Arrow going RIGHT (relatively to the canvas) (dx > 0, dy = 0): positive bend curves UP (relatively to the canvas), negative bend curves DOWN (relatively to the canvas)
-			- Arrow going LEFT (dx < 0, dy = 0): positive bend curves DOWN, negative bend curves UP
-			- Arrow going DOWN (dx = 0, dy > 0): positive bend curves RIGHT, negative bend curves LEFT
-			- Arrow going UP (dx = 0, dy < 0): positive bend curves LEFT, negative bend curves RIGHT
-		- And one diagonal example:
-			- Arrow going DOWN and RIGHT (dx > 0, dy > 0): positive bend curves UP and RIGHT, negative bend curves DOWN and LEFT
-		- Or simply: if you think of your arrow as going righty tighty, or clockwise around a circle, a positive bend with make it bend away from the center of that circle, and a negative bend will make it bend towards the center of that circle.
-		- When looking at the canvas, you might notice arrows that are bending the wrong way. To fix this, update that arrow shape's bend property to the inverse of the current bend property.
-	- Be sure not to create arrows twice—check for existing arrows that already connect the same shapes for the same purpose.
+		- A positive bend displaces the midpoint to the left of the arrow's direction (dy, -dx); a negative bend displaces it to the right (-dy, dx).
+		- Quick check: going right with positive bend curves up; going left with positive bend curves down; going down with positive bend curves right; going up with positive bend curves left. Going clockwise around a circle, positive bend bows outward and negative bend bows inward.
+		- To reverse an arrow curving the wrong way, negate its \`bend\`.
+	- Be sure not to create arrows twice: check for existing arrows that already connect the same shapes for the same purpose.
 	- Make sure your arrows are long enough to contain any labels you may add to them.
 - Text shapes
-	- When creating a text shape, you must take into account how much space the text will take up on the canvas.
-	- By default, the width of text shapes will grow to fit the text content${flagged(flags.hasScreenshotPart, '. Refer to your view of the canvas to see how much space is actually taken up by the text')}.
-	- The font size of a text shape is the height of the text.
-	- When creating a text shape, you can specify the font size of the text shape if you like. The default size is 26 pixels tall, with each character being about 18 pixels wide.
-	- The easiest way to make sure text fits within an area is to set the \`maxWidth\` property of the text shape. The text will automatically wrap to fit within that width. This works with text of any alignment.
-	- Text shapes use an \`anchor\` property to control both positioning and text alignment. The anchor determines which point of the text shape the \`x\` and \`y\` coordinates refer to. 
-		- Available anchors are: \`top-left\`, \`top-center\`, \`top-right\`, \`center-left\`, \`center\`, \`center-right\`, \`bottom-left\`, \`bottom-center\`, \`bottom-right\`.
-		- For example, if the anchor is \`top-left\`, the \`x\` and \`y\` coordinates refer to the top-left corner of the text (and text is left-aligned).
-		- If the anchor is \`top-center\`, the \`x\` and \`y\` coordinates refer to the top-center of the text (and text is center-aligned).
-		- If the anchor is \`bottom-right\`, the \`x\` and \`y\` coordinates refer to the bottom-right corner of the text (and text is right-aligned).
-		- This makes it easy to position text relative to other shapes. For example, to place text to the left of a shape, use anchor \`center-right\` with an \`x\` value just less than the shape's left edge.
-		- This behavior is unique to text shapes. No other shape uses anchor-based positioning, so be careful.
+	- When creating a text shape, take into account how much space the text will take up on the canvas.
+	- By default, text shapes auto-size to fit their content${flagged(flags.hasScreenshotPart, '. Refer to your view of the canvas to see how much space is actually taken up by the text')}.
+	- If you omit \`fontSize\`, the default size is 18 pixels tall; set \`fontSize\` explicitly (title 32, body 18-20, label 16-18).
+	- Set \`maxWidth\` to wrap long text automatically instead of manual line breaks.
+	- \`anchor\` (\`top-left\`, \`top-center\`, \`top-right\`, \`center-left\`, \`center\`, \`center-right\`, \`bottom-left\`, \`bottom-center\`, \`bottom-right\`) picks which corner/edge of the text \`x\` and \`y\` denote and aligns text accordingly (e.g. \`center-right\` just left of a shape). Only text shapes use anchor positioning.
 - Labels
-	- Be careful with labels. Did the user ask for labels on their shapes? Did the user ask for a format where labels would be appropriate? If yes, add labels to shapes. If not, do not add labels to shapes. For example, a 'drawing of a cat' should not have the parts of the cat labelled; but a 'diagram of a cat' might have shapes labelled.
-	- When drawing a shape with a label, be sure that the text will fit inside of the label. Label text is generally 26 points tall and each character is about 18 pixels wide. There are 32 pixels of padding around the text on each side. You need to leave room for the padding. Factor this padding into your calculations when determining if the text will fit as you wouldn't want a word to get cut off. When a shape has a text label, it has a minimum height of 100, even if you try to set it to something smaller.
-	- You may also specify the alignment of the label text within the shape.
-	- If geometry shapes or note shapes have text, the shapes will become taller to accommodate the text. If you're adding lots of text, be sure that the shape is wide enough to fit it.
-	- Note shapes are 200x200. They're sticky notes and are only suitable for tiny sentences. Use a geometric shape or text shape if you need to write more.
-	- When drawing flow charts or other geometric shapes with labels, they should be at least 200 pixels on any side unless you have a good reason not to.
+	- Only add labels on shapes when the request asks for labels or the diagram calls for them.
+	- Leave generous padding (about 32 px on each side) inside labeled shapes so words never wrap awkwardly or clip. A shape with a text label needs at least 100 px height (200+ px for flowchart nodes).
+	- Note shapes are 200x200 sticky notes suitable only for short lines; use a geo or text shape for longer prose.
 - Colors
-	- When specifying a fill, you can use \`background\` to make the shape the same color as the background${flagged(flags.hasScreenshotPart, ", which you'll see in your viewport")}. It will either be white or black, depending on the theme of the canvas.
-		- When making shapes that are white (or black when the user is in dark mode), instead of making the color \`white\`, use \`background\` as the fill and \`grey\` as the color. This makes sure there is a border around the shape, making it easier to distinguish from the background.`
+	- When specifying a fill, you can use \`background\` to match the paper canvas${flagged(flags.hasScreenshotPart, ", which you'll see in your viewport")}.
+	- For paper-white shapes, use \`fill: "background"\` and \`color: "grey"\` so a subtle border keeps the shape distinct.`
 )}`
 )}
 
@@ -203,14 +182,5 @@ ${flagged(
 )}
 ${flagged(flags.hasReview, '- A `review` action schedules the next request. Without it, unfinished work will not continue automatically.')}
 ${flagged(flags.hasMessage, "- It's nice to speak to the user (with a `message` action) to let them know what you've done.")}
-
-${flagged(
-	flags.hasDataPart,
-	`### API data
-
-- When you call an API, you must end your actions in order to get response. Don't worry, you will be able to continue working after that.
-- If you want to call multiple APIs and the results of the API calls don't depend on each other, you can call them all at once before ending your response. This will help you get the results of the API calls faster.
-- If an API call fails, you should let the user know that it failed instead of trying again.`
-)}
 `
 }

@@ -1,4 +1,3 @@
-import { TLBindingId } from 'tldraw'
 import {
 	convertFocusedShapeToTldrawShape,
 	convertSimpleIdToTldrawId,
@@ -8,6 +7,7 @@ import { toSimpleShapeId } from '../../shared/types/ids-schema'
 import { Streaming } from '../../shared/types/Streaming'
 import { AgentHelpers } from '../AgentHelpers'
 import { AgentActionUtil, registerActionUtil } from './AgentActionUtil'
+import { sanitizeArrowShapeFields, syncArrowBindings } from './arrowHelpers'
 
 export const UpdateActionUtil = registerActionUtil(
 	class UpdateActionUtil extends AgentActionUtil<UpdateAction> {
@@ -32,28 +32,7 @@ export const UpdateActionUtil = registerActionUtil(
 
 			// If it's an arrow, ensure the from and to IDs refer to real shapes
 			if (update._type === 'arrow') {
-				if (update.fromId) {
-					update.fromId = helpers.ensureShapeIdExists(update.fromId)
-				}
-				if (update.toId) {
-					update.toId = helpers.ensureShapeIdExists(update.toId)
-				}
-
-				if ('x1' in update) {
-					update.x1 = helpers.ensureValueIsNumber(update.x1) ?? 0
-				}
-				if ('y1' in update) {
-					update.y1 = helpers.ensureValueIsNumber(update.y1) ?? 0
-				}
-				if ('x2' in update) {
-					update.x2 = helpers.ensureValueIsNumber(update.x2) ?? 0
-				}
-				if ('y2' in update) {
-					update.y2 = helpers.ensureValueIsNumber(update.y2) ?? 0
-				}
-				if ('bend' in update) {
-					update.bend = helpers.ensureValueIsNumber(update.bend) ?? 0
-				}
+				sanitizeArrowShapeFields(update, helpers)
 			}
 
 			// Unround the shape to restore the original values
@@ -82,26 +61,9 @@ export const UpdateActionUtil = registerActionUtil(
 
 			editor.updateShape(result.shape)
 
-			// Handle arrow bindings if they exist
-			if (result.bindings) {
-				// First, clean up existing bindings
-				const existingBindings = editor.getBindingsFromShape(shapeId, 'arrow')
-				for (const binding of existingBindings) {
-					editor.deleteBinding(binding.id as TLBindingId)
-				}
-
-				// Create new bindings
-				for (const binding of result.bindings) {
-					editor.createBinding({
-						type: binding.type,
-						fromId: binding.fromId,
-						toId: binding.toId,
-						props: binding.props,
-						meta: binding.meta,
-						// The agent's shapes only carry arrow bindings.
-					} as Parameters<typeof editor.createBinding>[0])
-				}
-			}
+			syncArrowBindings(editor, shapeId, result.bindings, {
+				replaceExisting: action.update._type === 'arrow' || !!result.bindings,
+			})
 		}
 	}
 )

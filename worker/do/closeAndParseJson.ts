@@ -1,69 +1,73 @@
 /**
- * JSON helper. Given a potentially incomplete JSON string, return the parsed object.
- * The string might be missing closing braces, brackets, or other characters like quotation marks.
- * @param string - The string to parse.
- * @returns The parsed object.
+ * Parse a potentially incomplete JSON fragment streamed mid-action by closing
+ * open strings, containers, and stripping incomplete trailing tokens.
  */
-export function closeAndParseJson(string: string) {
-	const stackOfOpenings = []
+export function closeAndParseJson(input: string) {
+	const stack: string[] = []
 	let escaped = false
+	let unicodeRemaining = 0
 
-	// Track openings and closings
-	let i = 0
-	while (i < string.length) {
-		const char = string[i]
-		const lastOpening = stackOfOpenings.at(-1)
-
-		if (lastOpening === '"') {
-			if (escaped) {
+	for (let i = 0; i < input.length; i++) {
+		const char = input[i]
+		if (stack.at(-1) === '"') {
+			if (unicodeRemaining > 0) {
+				if (/[0-9a-fA-F]/.test(char)) {
+					unicodeRemaining--
+				} else {
+					unicodeRemaining = 0
+				}
+			} else if (escaped) {
 				escaped = false
+				if (char === 'u') unicodeRemaining = 4
 			} else if (char === '\\') {
 				escaped = true
 			} else if (char === '"') {
-				stackOfOpenings.pop()
+				stack.pop()
 			}
-			i++
 			continue
 		}
-
-		if (char === '"') stackOfOpenings.push('"')
-
-		if (char === '{' || char === '[') {
-			stackOfOpenings.push(char)
-		}
-
-		if (char === '}' && lastOpening === '{') {
-			stackOfOpenings.pop()
-		}
-
-		if (char === ']' && lastOpening === '[') {
-			stackOfOpenings.pop()
-		}
-
-		i++
+		if (char === '"') stack.push('"')
+		else if (char === '{' || char === '[') stack.push(char)
+		else if (char === '}' && stack.at(-1) === '{') stack.pop()
+		else if (char === ']' && stack.at(-1) === '[') stack.pop()
 	}
 
-	if (escaped) return null
-
-	// Now close all unclosed openings
-	for (let i = stackOfOpenings.length - 1; i >= 0; i--) {
-		const opening = stackOfOpenings[i]
-		if (opening === '{') {
-			string += '}'
+	let text = input
+	// Trim an unfinished escape sequence (e.g. `\` or `\u12`) inside a string.
+	if (stack.at(-1) === '"') {
+		if (escaped) {
+			text = text.slice(0, -1)
+		} else if (unicodeRemaining > 0) {
+			const cut = text.lastIndexOf('\\u')
+			if (cut >= 0) text = text.slice(0, cut)
 		}
+		text += '"'
+		stack.pop()
+	}
 
-		if (opening === '[') {
-			string += ']'
-		}
+	// Clean incomplete trailing JSON syntax outside strings so partial frames
+	// stay parseable across token boundaries (commas, colons, keys, literals).
+	text = text.trimEnd()
+	if (text.endsWith(',')) {
+		text = text.slice(0, -1)
+	} else if (text.endsWith(':')) {
+		text += 'null'
+	} else if (/(?:^|\{|,)\s*"[^"]*"\s*$/.test(text) && stack.at(-1) === '{') {
+		// Unfinished property name like `{"a":1,"key"` — remove the dangling key.
+		text = text.replace(/,\s*"[^"]*"\s*$/, '').replace(/\{\s*"[^"]*"\s*$/, '{')
+	} else if (/[:,\[{]\s*(?:t|tr|tru|f|fa|fal|fals|n|nu|nul|-|-?\d+\.(?:\d*[eE][+-]?)?|-?\d+[eE][+-]?)$/i.test(text)) {
+		// Incomplete boolean, null, or number literal after a value delimiter.
+		const stripped = text.replace(/([:,\[{])\s*(?:t|tr|tru|f|fa|fal|fals|n|nu|nul|-|-?\d+\.(?:\d*[eE][+-]?)?|-?\d+[eE][+-]?)$/i, '$1')
+		text = stripped.endsWith(':') ? `${stripped}null` : stripped.replace(/,\s*$/, '')
+	}
 
-		if (opening === '"') {
-			string += '"'
-		}
+	for (let i = stack.length - 1; i >= 0; i--) {
+		text += stack[i] === '{' ? '}' : ']'
 	}
 
 	try {
-		return JSON.parse(string)
-	} catch (_e) {
+		return JSON.parse(text)
+	} catch {
 		return null
 	}
 }

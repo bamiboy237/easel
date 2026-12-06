@@ -1,27 +1,40 @@
 /* Paper day theme for the tldraw UI and the chat panel. Canvas colors live in paperTheme.ts. */
 
 .tl-theme__light {
-	--paper: #faf8f3;
-	--paper-sheet: #fffefb;
-	--paper-panel: #fcfbf8;
-	--paper-card: #fffffd;
-	--paper-wash: #f0eee8;
-	--paper-hover: #f2f0eb;
-	--paper-pressed: #e7e4dc;
-	--paper-rule: #e6e2d9;
-	--paper-ink: #1f1e1b;
-	/* A muted forest green: the one accent, for selection, focus, and the user's own words. */
-	--paper-accent: #344c41;
+	--paper: #fafafa;
+	--paper-sheet: #ffffff;
+	--paper-panel: #fafafa;
+	--paper-card: #ffffff;
+	--paper-wash: #f2f2f2;
+	--paper-hover: #f2f2f2;
+	--paper-pressed: #ebebeb;
+	--paper-rule: #eaeaea;
+	--paper-ink: #171717;
+	--paper-accent: #0072f5;
+	--paper-accent-focus: #005fcc;
 
-	/* Motion, after Emil Kowalski's rules: strong ease-out, short, and only transform and opacity. */
+	/* Motion (emil-design-eng): crisp ease-out, symmetric ease-in-out, drawer curve. */
 	--ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+	--ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+	--ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+
+	/* Elevation (Vercel DESIGN.md shadow-as-border system). */
+	--ds-shadow-border: 0 0 0 1px rgba(0, 0, 0, 0.08);
+	--ds-shadow-border-small: 0 0 0 1px rgba(0, 0, 0, 0.08), 0 2px 2px rgba(0, 0, 0, 0.04);
+	--ds-shadow-border-medium:
+		0 0 0 1px rgba(0, 0, 0, 0.08), 0 2px 2px rgba(0, 0, 0, 0.04), 0 8px 8px -8px rgba(0, 0, 0, 0.04);
+	--ds-shadow-border-large:
+		0 0 0 1px rgba(0, 0, 0, 0.08), 0 2px 2px rgba(0, 0, 0, 0.04), 0 8px 16px -4px rgba(0, 0, 0, 0.04);
+	--ds-shadow-menu:
+		0 0 0 1px rgba(0, 0, 0, 0.08), 0 1px 1px rgba(0, 0, 0, 0.02), 0 4px 8px -4px rgba(0, 0, 0, 0.04),
+		0 16px 24px -8px rgba(0, 0, 0, 0.06);
+	--ds-focus-ring: 0 0 0 2px #ffffff, 0 0 0 4px #0072f5;
 
 	/*
 	 * The geometry of controls: opaque mixes of ink into the card, from the
 	 * quietest grid to full ink, so a state replaces paint and never stacks
 	 * films. Full ink is kept for focus, the one mark being held, and values.
-	 * Borders are the only translucent paints. After Toolcraft's neutral
-	 * ladder (github.com/pixel-point/toolcraft, MIT, Copyright (c) 2026 Pixel Point).
+	 * Borders are the only translucent paints.
 	 */
 	--paper-viz-grid: color-mix(in srgb, var(--paper-ink) 7%, var(--paper-card));
 	--paper-viz-fill-dim: color-mix(in srgb, var(--paper-ink) 14%, var(--paper-card));
@@ -34,68 +47,52 @@
 	--paper-viz-border-focus: color-mix(in srgb, var(--paper-ink) 30%, transparent);
 
 	--tl-color-background: var(--paper);
-	--tl-color-selection-fill: rgba(52, 76, 65, 0.12);
+	--tl-color-selection-fill: rgba(0, 114, 245, 0.09);
 	--tl-color-selection-stroke: var(--paper-accent);
-	--tl-color-grid: hsl(38, 14%, 62%);
+	--tl-color-grid: #c8c8c8;
 
 	--tl-color-low: var(--paper-wash);
 	--tl-color-low-border: var(--paper-rule);
-	--tl-color-muted-0: rgba(60, 45, 20, 0.02);
-	--tl-color-muted-1: rgba(60, 45, 20, 0.08);
-	--tl-color-muted-2: rgba(60, 45, 20, 0.045);
-	--tl-color-hint: rgba(60, 45, 20, 0.06);
+	--tl-color-muted-0: rgba(0, 0, 0, 0.02);
+	--tl-color-muted-1: rgba(0, 0, 0, 0.08);
+	--tl-color-muted-2: rgba(0, 0, 0, 0.04);
+	--tl-color-hint: rgba(0, 0, 0, 0.06);
 	--tl-color-divider: var(--paper-rule);
 	--tl-color-panel: var(--paper-sheet);
 	--tl-color-panel-contrast: var(--paper-card);
-	--tl-color-panel-overlay: rgba(251, 248, 242, 0.86);
-	--tl-color-panel-transparent: rgba(251, 248, 242, 0);
+	--tl-color-panel-overlay: rgba(255, 255, 255, 0.9);
+	--tl-color-panel-transparent: rgba(255, 255, 255, 0);
 	--tl-color-selected: var(--paper-accent);
 	--tl-color-selected-contrast: var(--paper-card);
 	--tl-color-focus: var(--paper-accent);
 	--tl-color-tooltip: var(--paper-ink);
 
 	--tl-color-text: var(--paper-ink);
-	--tl-color-text-0: #262420;
-	--tl-color-text-1: #3a3731;
-	--tl-color-text-3: #7d776b;
-	--tl-color-text-disabled: #a9a294;
+	--tl-color-text-0: #171717;
+	--tl-color-text-1: #171717;
+	--tl-color-text-2: #4d4d4d;
+	--tl-color-text-3: #666666;
+	--tl-color-text-disabled: #8f8f8f;
 	--tl-color-text-shadow: var(--paper);
 
 	--tl-color-primary: var(--paper-accent);
+	--tl-color-primary-hover: var(--paper-accent-focus);
 
-	/* Soft, warm shadows: a sheet resting on paper rather than a card floating over it. */
-	--tl-shadow-1: 0px 0px 0px 1px rgba(60, 45, 20, 0.08), 0px 1px 2px rgba(60, 45, 20, 0.06);
-	--tl-shadow-2:
-		0px 0px 0px 1px rgba(60, 45, 20, 0.08), 0px 2px 6px rgba(60, 45, 20, 0.07),
-		0px 8px 24px rgba(60, 45, 20, 0.05);
-	--tl-shadow-3:
-		0px 0px 0px 1px rgba(60, 45, 20, 0.1), 0px 4px 12px rgba(60, 45, 20, 0.08),
-		0px 12px 32px rgba(60, 45, 20, 0.06);
-	--tl-shadow-4:
-		0px 0px 0px 1px rgba(60, 45, 20, 0.1), 0px 6px 16px rgba(60, 45, 20, 0.1),
-		0px 16px 40px rgba(60, 45, 20, 0.08);
+	--tl-shadow-1: var(--ds-shadow-border-small);
+	--tl-shadow-2: var(--ds-shadow-border-medium);
+	--tl-shadow-3: var(--ds-shadow-border-large);
+	--tl-shadow-4: var(--ds-shadow-menu);
 }
 
-/*
- * The board is ivory writing paper, from the Figma "Ivory writing paper" frame:
- * a warm stock tone that shifts slightly across the sheet, with three layers
- * of grain on top: a fine tooth, faint horizontal fibers, and a soft cloudy
- * formation. It stays fixed to the screen, so it reads as the surface rather
- * than as marks on the board.
- */
+/* Monochrome architectural canvas: pure #FAFAFA with zero grain or paper tint. */
 .tl-theme__light .tl-background {
-	background-color: #f5f1e7;
-	background-image:
-		url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='200'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.36 0 0 0 0 0.32 0 0 0 0 0.25 0 0 0 0.055 0'/%3E%3C/filter%3E%3Crect width='200' height='200' filter='url%28%23g%29'/%3E%3C/svg%3E"),
-		url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='512' height='512'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.0156 0.3125' numOctaves='2' seed='7' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.4 0 0 0 0 0.36 0 0 0 0 0.28 0 0 0 0.022 0'/%3E%3C/filter%3E%3Crect width='512' height='512' filter='url%28%23g%29'/%3E%3C/svg%3E"),
-		url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1024' height='1024'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.0078' numOctaves='2' seed='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.42 0 0 0 0 0.38 0 0 0 0 0.3 0 0 0 0.03 0'/%3E%3C/filter%3E%3Crect width='1024' height='1024' filter='url%28%23g%29'/%3E%3C/svg%3E"),
-		linear-gradient(90deg, #f7f4eb 0%, #f5f1e7 50%, #f3efe4 100%);
-	background-blend-mode: multiply, multiply, multiply, normal;
+	background-color: #fafafa;
+	background-image: none;
 }
 
-/* The full conversation slides in from the right edge when it opens. */
+/* The full conversation slides in cleanly from the right edge using the drawer curve. */
 .chat-panel.tl-theme__light:not(.chat-panel--floating) {
-	animation: panel-slide-in 200ms var(--ease-out);
+	animation: panel-slide-in 240ms var(--ease-drawer);
 }
 
 @keyframes panel-slide-in {
@@ -113,14 +110,12 @@
 	padding-bottom: 6px;
 }
 
-/* tldraw fills the title's hit area with a flat background, which shows as a
- * chip on the textured paper. The title sits on the paper itself. */
 .tl-theme__light .tl-frame-heading-hit-area {
 	background: transparent !important;
 	box-shadow: none !important;
 }
 
-/* The active tool is a soft tan pill with a dark icon, not a solid accent square. */
+/* The active tool uses a neutral pressed fill with high-contrast ink. */
 .tl-theme__light .tlui-button__tool[aria-pressed='true'] {
 	color: var(--paper-ink);
 }
@@ -134,25 +129,26 @@
 }
 
 /*
- * The chat panel is warm stone, like a desk under the ivory board: smooth, with
- * no grain, so small text stays crisp. Ink text, taupe for secondary text,
- * pale stone rules, and an off-white composer.
+ * The docked chat panel shares the clean architectural chrome: crisp sans
+ * typography, hairline shadow divider, and high-contrast Geist neutrals.
  */
 .chat-panel.tl-theme__light {
-	--paper-panel: #e7e3da;
-	--paper-card: #faf8f2;
-	--paper-rule: #d7d1c5;
-	--paper-ink: #302f2a;
-	--paper-hover: #dfdace;
-	--paper-pressed: #d7d1c5;
-	--tl-color-text: #302f2a;
-	--tl-color-text-0: #302f2a;
-	--tl-color-text-1: #302f2a;
-	--tl-color-text-2: #716c62;
-	--tl-color-text-3: #716c62;
-	--tl-color-primary-hover: #2a3f36;
+	--paper-panel: #fafafa;
+	--paper-card: #ffffff;
+	--paper-rule: #eaeaea;
+	--paper-ink: #171717;
+	--paper-hover: #f2f2f2;
+	--paper-pressed: #ebebeb;
+	--tl-color-text: #171717;
+	--tl-color-text-0: #171717;
+	--tl-color-text-1: #171717;
+	--tl-color-text-2: #4d4d4d;
+	--tl-color-text-3: #666666;
+	--tl-color-primary-hover: #005fcc;
 	background-color: var(--paper-panel);
-	border-left: 1px solid var(--paper-rule);
+	border-left: none;
+	box-shadow: inset 1px 0 0 rgba(0, 0, 0, 0.08);
+	font-family: var(--font-sans);
 	font-size: 13px;
 }
 
@@ -166,15 +162,16 @@
 	display: inline-flex;
 	align-items: center;
 	gap: 8px;
-	font-family: 'Source Serif 4 Variable', Georgia, serif;
-	font-size: 17px;
-	font-weight: 500;
+	font-family: var(--font-sans);
+	font-size: 16px;
+	font-weight: 600;
+	letter-spacing: -0.025em;
 	color: var(--paper-ink);
 	user-select: none;
 }
 
 .chat-panel.tl-theme__light button {
-	font-family: 'Inter', sans-serif;
+	font-family: var(--font-sans);
 }
 
 .chat-panel.tl-theme__light .new-chat-button {
@@ -182,14 +179,23 @@
 	height: 28px;
 	padding: 0 10px;
 	margin: 0;
-	border-radius: 8px;
+	border-radius: 6px;
 	font-size: 12px;
 	font-weight: 500;
-	color: var(--tl-color-text-1);
+	color: var(--tl-color-text-2);
+	transition: transform 160ms var(--ease-out), background-color 150ms var(--ease-out), color 150ms var(--ease-out);
 }
 
-.chat-panel.tl-theme__light .new-chat-button:hover {
-	background-color: var(--paper-hover);
+.chat-panel.tl-theme__light .new-chat-button:active:not(:disabled) {
+	transform: scale(0.97);
+	transition-duration: 100ms;
+}
+
+@media (hover: hover) and (pointer: fine) {
+	.chat-panel.tl-theme__light .new-chat-button:hover {
+		background-color: var(--paper-hover);
+		color: var(--paper-ink);
+	}
 }
 
 .chat-empty {
@@ -207,7 +213,7 @@
 	color: var(--tl-color-text-3);
 }
 
-/* The user's prompt reads like a margin note in forest-green ink; the agent's reply reads as plain text. */
+/* The user's prompt reads as an ink-bordered quote; the agent's reply reads cleanly in prose. */
 .chat-panel.tl-theme__light .chat-history-prompt-container {
 	background-color: var(--paper-panel);
 }
@@ -215,11 +221,11 @@
 .chat-panel.tl-theme__light .chat-history-prompt {
 	background-color: transparent;
 	box-shadow: none;
-	border-left: 2px solid var(--paper-accent);
+	border-left: 2px solid var(--paper-ink);
 	border-radius: 0;
 	padding: 2px 0 2px 12px;
 	font-size: 13px;
-	color: var(--paper-accent);
+	color: var(--paper-ink);
 }
 
 .chat-panel.tl-theme__light .agent-action-type-message {
@@ -268,13 +274,14 @@
 	padding: 5px 10px;
 	font-family: inherit;
 	line-height: 1.3;
-	border: 1px solid var(--paper-rule);
-	border-radius: 8px;
+	border: 0;
+	border-radius: 6px;
 	background-color: var(--paper-card);
+	box-shadow: var(--ds-shadow-border);
 	color: var(--paper-ink);
 	font-size: 12px;
 	cursor: pointer;
-	transition: transform 160ms var(--ease-out);
+	transition: transform 160ms var(--ease-out), background-color 150ms var(--ease-out);
 }
 
 /* Feedback lands on pointer down and fast (100 ms); the release eases back slower (160 ms). */
@@ -292,8 +299,10 @@
 	font-variant-numeric: tabular-nums;
 }
 
-.chat-panel.tl-theme__light .agent-ask-choices button:hover:not(:disabled) {
-	background-color: var(--paper-hover);
+@media (hover: hover) and (pointer: fine) {
+	.chat-panel.tl-theme__light .agent-ask-choices button:hover:not(:disabled) {
+		background-color: var(--paper-hover);
+	}
 }
 
 .chat-panel.tl-theme__light .agent-ask-choices button:disabled {
@@ -303,9 +312,10 @@
 
 /* Each agent pass is one quiet row that opens to show its steps and a preview. */
 .chat-panel.tl-theme__light .chat-history-change {
-	border: 1px solid var(--paper-rule);
+	border: 0;
 	border-radius: 10px;
 	background-color: var(--paper-card);
+	box-shadow: var(--ds-shadow-border);
 	overflow: hidden;
 }
 
@@ -327,7 +337,7 @@
 	border: none;
 	background: none;
 	cursor: pointer;
-	font-family: 'Inter', sans-serif;
+	font-family: var(--font-sans);
 	font-size: 12px;
 	text-align: left;
 	color: var(--tl-color-text-1);
@@ -367,6 +377,12 @@
 /* The button that points at an offscreen agent comes in from slightly smaller, never from nothing. */
 .go-to-agent {
 	animation: go-to-agent-enter 160ms var(--ease-out);
+	transition: transform 160ms var(--ease-out), background-color 150ms var(--ease-out);
+}
+
+.go-to-agent:active:not(:disabled) {
+	transform: scale(0.97);
+	transition-duration: 100ms;
 }
 
 @keyframes go-to-agent-enter {
@@ -396,11 +412,19 @@
 	background: none;
 	font-size: 11px;
 	color: var(--tl-color-text-3);
+	transition: transform 160ms var(--ease-out), background-color 150ms var(--ease-out), color 150ms var(--ease-out);
 }
 
-.chat-panel.tl-theme__light .chat-history-change-acceptance button:hover {
-	background-color: var(--paper-hover);
-	color: var(--paper-ink);
+.chat-panel.tl-theme__light .chat-history-change-acceptance button:active:not(:disabled) {
+	transform: scale(0.97);
+	transition-duration: 100ms;
+}
+
+@media (hover: hover) and (pointer: fine) {
+	.chat-panel.tl-theme__light .chat-history-change-acceptance button:hover {
+		background-color: var(--paper-hover);
+		color: var(--paper-ink);
+	}
 }
 
 .chat-panel.tl-theme__light .chat-history-change .agent-changes,
@@ -430,9 +454,8 @@
 }
 
 /*
- * The composer: one off-white sheet with room to write, a thin rule of a
- * border, and a faint shadow. Everything inside is quiet, and send is the
- * one dark mark on it.
+ * The composer: a shadow-bordered white card with room to write.
+ * Everything inside stays quiet, and send is the single ink circle.
  */
 .chat-panel.tl-theme__light .chat-input form {
 	flex-direction: row;
@@ -440,16 +463,18 @@
 	align-items: flex-end;
 	gap: 8px;
 	padding: 8px 8px 8px 16px;
-	border: 1px solid var(--paper-rule);
-	border-radius: 22px;
+	border: 0;
+	border-radius: 16px;
 	background-color: var(--paper-card);
-	box-shadow: 0 1px 2px rgba(60, 45, 20, 0.05);
-	transition: border-color 150ms var(--ease-out);
+	box-shadow: var(--ds-shadow-border-small);
+	transition: box-shadow 150ms var(--ease-out);
 }
 
-/* The cursor is in the composer: the rule darkens toward forest, nothing more. */
+/* The cursor is in the composer: crisp accent ring around the card. */
 .chat-panel.tl-theme__light .chat-input form:focus-within {
-	border-color: rgba(52, 76, 65, 0.4);
+	box-shadow:
+		0 0 0 1px var(--paper-accent-focus),
+		0 2px 6px rgba(0, 114, 245, 0.12);
 }
 
 /* Context the message will carry sits on its own line above the writing. */
@@ -457,26 +482,26 @@
 	flex-basis: 100%;
 }
 
-/* One line to start, growing with the words: 24 px lines on a 36 px row. */
+/* One line to start, growing with the words: 22 px lines in Geist Sans. */
 .chat-panel.tl-theme__light .chat-input textarea {
 	flex: 1 1 0;
 	width: auto;
 	min-width: 0;
 	min-height: 36px;
 	max-height: 144px;
-	padding: 6px 0;
+	padding: 7px 0;
 	margin: 0;
 	overflow-y: auto;
 	resize: none;
-	font-family: 'Source Serif 4 Variable', Georgia, serif;
-	font-size: 15px;
-	line-height: 24px;
+	font-family: var(--font-sans);
+	font-size: 14px;
+	line-height: 22px;
 	color: var(--paper-ink);
 }
 
 .chat-panel.tl-theme__light .chat-input textarea::placeholder {
-	font-style: italic;
-	color: #9a948a;
+	font-style: normal;
+	color: #8f8f8f;
 }
 
 .chat-panel.tl-theme__light .chat-actions {
@@ -488,17 +513,37 @@
 	height: 36px;
 }
 
-/* The model is a quiet word; the native menu opens over it. */
+/* The model label with an 8px status dot; the native select sits invisibly over it. */
 .chat-panel.tl-theme__light .chat-model-select {
 	position: relative;
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
 	padding: 0;
 	font-size: 12px;
+	font-weight: 500;
 	color: var(--tl-color-text-3);
 	cursor: pointer;
+	transition: color 150ms var(--ease-out);
 }
 
-.chat-panel.tl-theme__light .chat-model-select:hover {
-	color: var(--paper-ink);
+.chat-panel.tl-theme__light .chat-status-dot {
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	background: #8f8f8f;
+	flex: none;
+	transition: background-color 150ms var(--ease-out);
+}
+
+.chat-panel.tl-theme__light .chat-status-dot--active {
+	background: var(--paper-accent);
+}
+
+@media (hover: hover) and (pointer: fine) {
+	.chat-panel.tl-theme__light .chat-model-select:hover {
+		color: var(--paper-ink);
+	}
 }
 
 .chat-panel.tl-theme__light .chat-model-select select {
@@ -509,8 +554,8 @@
 }
 
 /*
- * Send is an arrow in an ink circle: dark and quiet, like the pen. With
- * nothing to send it fades to a stone circle, so it never shouts.
+ * Send is a white arrow inside a #171717 ink circle. With nothing to send it
+ * steps back into #F2F2F2 with muted icon contrast.
  */
 .chat-panel.tl-theme__light .chat-input-submit {
 	display: flex;
@@ -520,7 +565,7 @@
 	height: 32px;
 	border-radius: 50%;
 	background: var(--paper-ink);
-	color: #faf8f2;
+	color: #ffffff;
 	box-shadow: none;
 	transition:
 		transform 160ms var(--ease-out),
@@ -528,13 +573,15 @@
 		color 160ms var(--ease-out);
 }
 
-.chat-panel.tl-theme__light .chat-input-submit:hover:not(:disabled) {
-	background: #1f1e1b;
+@media (hover: hover) and (pointer: fine) {
+	.chat-panel.tl-theme__light .chat-input-submit:hover:not(:disabled) {
+		background: #333333;
+	}
 }
 
 .chat-panel.tl-theme__light .chat-input-submit:disabled {
-	background: #e7e3da;
-	color: #a39d92;
+	background: #f2f2f2;
+	color: #8f8f8f;
 	cursor: default;
 }
 
@@ -549,7 +596,7 @@
 	gap: 4px;
 }
 
-/* Small icon buttons: fine strokes in taupe, ink on hover, a generous hit area. */
+/* Small icon buttons: muted gray icons, ink on hover, tactile press. */
 .chat-panel.tl-theme__light .chat-icon-button {
 	display: flex;
 	align-items: center;
@@ -558,16 +605,23 @@
 	height: 28px;
 	padding: 0;
 	border: none;
-	border-radius: 8px;
+	border-radius: 6px;
 	background: none;
 	color: var(--tl-color-text-3);
 	cursor: pointer;
-	transition: background-color 160ms var(--ease-out), color 160ms var(--ease-out);
+	transition: transform 160ms var(--ease-out), background-color 150ms var(--ease-out), color 150ms var(--ease-out);
 }
 
-.chat-panel.tl-theme__light .chat-icon-button:hover {
-	background-color: var(--paper-hover);
-	color: var(--paper-ink);
+.chat-panel.tl-theme__light .chat-icon-button:active:not(:disabled) {
+	transform: scale(0.97);
+	transition-duration: 100ms;
+}
+
+@media (hover: hover) and (pointer: fine) {
+	.chat-panel.tl-theme__light .chat-icon-button:hover {
+		background-color: var(--paper-hover);
+		color: var(--paper-ink);
+	}
 }
 
 /*
@@ -598,25 +652,25 @@
 }
 
 /*
- * The floating pane is one sheet: the answer, when there is one, is the top of
- * the same card as the composer, with a hairline between them.
+ * The floating pane is one shadow-bordered white card: the answer is the top
+ * of the same card as the composer, separated by a 1 px rule.
  */
 .chat-panel--floating.tl-theme__light .chat-sheet {
 	display: flex;
 	flex-direction: column;
 	min-height: 0;
 	overflow: hidden;
-	border: 1px solid var(--paper-rule);
-	border-radius: 22px;
+	border: 0;
+	border-radius: 16px;
 	background-color: var(--paper-card);
-	box-shadow:
-		0 1px 2px rgba(60, 45, 20, 0.06),
-		0 10px 30px rgba(60, 45, 20, 0.08);
-	transition: border-color 150ms var(--ease-out);
+	box-shadow: var(--ds-shadow-border-large);
+	transition: box-shadow 150ms var(--ease-out);
 }
 
 .chat-panel--floating.tl-theme__light .chat-sheet:focus-within {
-	border-color: rgba(52, 76, 65, 0.4);
+	box-shadow:
+		0 0 0 1px rgba(0, 114, 245, 0.35),
+		0 4px 12px rgba(0, 0, 0, 0.08);
 }
 
 .chat-panel--floating.tl-theme__light .chat-sheet .chat-input form,
@@ -734,18 +788,25 @@
 	height: 28px;
 	padding: 0 8px;
 	border: none;
-	border-radius: 8px;
+	border-radius: 6px;
 	background: none;
 	font-size: 12px;
 	font-weight: 500;
 	color: var(--tl-color-text-3);
 	cursor: pointer;
-	transition: background-color 150ms var(--ease-out), color 150ms var(--ease-out);
+	transition: transform 160ms var(--ease-out), background-color 150ms var(--ease-out), color 150ms var(--ease-out);
 }
 
-.chat-panel--floating.tl-theme__light .chat-answer-more:hover {
-	background-color: var(--paper-hover);
-	color: var(--paper-ink);
+.chat-panel--floating.tl-theme__light .chat-answer-more:active:not(:disabled) {
+	transform: scale(0.97);
+	transition-duration: 100ms;
+}
+
+@media (hover: hover) and (pointer: fine) {
+	.chat-panel--floating.tl-theme__light .chat-answer-more:hover {
+		background-color: var(--paper-hover);
+		color: var(--paper-ink);
+	}
 }
 
 .chat-panel--floating.tl-theme__light .chat-answer-status-text {
@@ -773,17 +834,24 @@
 	margin-left: auto;
 	padding: 0 8px;
 	border: none;
-	border-radius: 8px;
+	border-radius: 6px;
 	background: none;
 	font-size: 12px;
 	font-weight: 500;
 	color: var(--paper-ink);
 	cursor: pointer;
-	transition: background-color 150ms var(--ease-out);
+	transition: transform 160ms var(--ease-out), background-color 150ms var(--ease-out);
 }
 
-.chat-panel--floating.tl-theme__light .chat-answer-show:hover {
-	background-color: var(--paper-hover);
+.chat-panel--floating.tl-theme__light .chat-answer-show:active:not(:disabled) {
+	transform: scale(0.97);
+	transition-duration: 100ms;
+}
+
+@media (hover: hover) and (pointer: fine) {
+	.chat-panel--floating.tl-theme__light .chat-answer-show:hover {
+		background-color: var(--paper-hover);
+	}
 }
 
 .chat-working-dots {
@@ -798,7 +866,7 @@
 	border-radius: 50%;
 	background-color: var(--tl-color-text);
 	opacity: 0.3;
-	animation: chat-working 1.2s ease-in-out infinite;
+	animation: chat-working 1.2s var(--ease-in-out) infinite;
 }
 
 .chat-working-dots span:nth-child(2) {
@@ -828,7 +896,7 @@
 @keyframes composer-open {
 	from {
 		opacity: 0;
-		transform: scale(0.92);
+		transform: scale(0.96);
 	}
 }
 
@@ -845,13 +913,10 @@
 	width: 44px;
 	height: 44px;
 	padding: 0;
-	/* A paper disc with the agent's face in ink, so the drawing reads. */
-	border: 1px solid var(--paper-rule);
+	border: 0;
 	border-radius: 50%;
 	background-color: var(--paper-card);
-	box-shadow:
-		0 1px 2px rgba(60, 45, 20, 0.1),
-		0 8px 20px rgba(60, 45, 20, 0.12);
+	box-shadow: var(--ds-shadow-border-large);
 	cursor: pointer;
 	transform-origin: bottom right;
 	animation: paper-pop 180ms var(--ease-out);
@@ -861,28 +926,27 @@
 		background-color 160ms var(--ease-out);
 }
 
-/* Hover lifts the ball a pixel, like a sheet picked up off the desk. */
-.chat-panel--ball.tl-theme__light .chat-ball:hover {
-	transform: translateY(-1px);
-	background-color: #fffffd;
-	box-shadow:
-		0 2px 4px rgba(60, 45, 20, 0.1),
-		0 12px 24px rgba(60, 45, 20, 0.14);
+@media (hover: hover) and (pointer: fine) {
+	.chat-panel--ball.tl-theme__light .chat-ball:hover {
+		transform: translateY(-1px);
+		background-color: #ffffff;
+		box-shadow: var(--ds-shadow-menu);
+	}
 }
 
 .chat-panel--ball.tl-theme__light .chat-ball:active {
-	transform: scale(0.95);
+	transform: scale(0.97);
 	transition-duration: 100ms;
 }
 
-/* While the agent works, a slow ring breathes around the ball. */
+/* While the agent works, an accent ring breathes around the ball. */
 .chat-panel--ball.tl-theme__light .chat-ball--working::after {
 	content: '';
 	position: absolute;
 	inset: -5px;
-	border: 1.5px solid rgba(52, 76, 65, 0.45);
+	border: 1.5px solid rgba(0, 114, 245, 0.45);
 	border-radius: 50%;
-	animation: ball-breathe 1.6s ease-in-out infinite;
+	animation: ball-breathe 1.6s var(--ease-in-out) infinite;
 }
 
 @keyframes ball-breathe {
@@ -897,7 +961,7 @@
 	}
 }
 
-/* A waiting answer: a small red-pencil dot on the ball. */
+/* A waiting answer: a clean crimson status dot on the ball. */
 .chat-panel--ball.tl-theme__light .chat-ball-dot {
 	position: absolute;
 	top: 2px;
@@ -906,7 +970,7 @@
 	height: 10px;
 	border: 2px solid var(--paper-card);
 	border-radius: 50%;
-	background-color: #ae3b2c;
+	background-color: #e5484d;
 }
 
 /* The answer grows up out of the composer. */
@@ -928,19 +992,23 @@
 	font-size: 11px;
 	color: var(--tl-color-text-3);
 	cursor: pointer;
+	transition: transform 160ms var(--ease-out), color 150ms var(--ease-out);
 }
 
-.chat-panel--floating.tl-theme__light .chat-quiet-open:hover {
-	color: var(--paper-ink);
+.chat-panel--floating.tl-theme__light .chat-quiet-open:active:not(:disabled) {
+	transform: scale(0.97);
+	transition-duration: 100ms;
+}
+
+@media (hover: hover) and (pointer: fine) {
+	.chat-panel--floating.tl-theme__light .chat-quiet-open:hover {
+		color: var(--paper-ink);
+	}
 }
 
 /*
  * A thread on the board: a quiet sheet of the board's own paper beside the
- * mark. The question is the user's words in serif italic, in data ink; the
- * answer is in ink. One hairline and a faint shadow lift it off the board,
- * with no ruled lines, margin, or sticky-note yellow. Text still sits on a
- * 24 px rhythm, so the note's measured height holds. It sits straight on the
- * board, so text stays crisp at every zoom.
+ * mark. Text sits on a 24 px rhythm, so the note's measured height holds.
  */
 .thread-note-container {
 	overflow: visible;
@@ -950,10 +1018,10 @@
 .thread-note {
 	box-sizing: border-box;
 	padding: 14px 14px 14px 16px;
-	border: 1px solid var(--paper-viz-border);
-	border-radius: 6px;
-	background: var(--paper-panel);
-	box-shadow: 0 1px 1px rgba(60, 45, 20, 0.05);
+	border: 0;
+	border-radius: 10px;
+	background: var(--paper-card);
+	box-shadow: var(--ds-shadow-border-small);
 }
 
 /* Only a note that just landed or opened settles in. A note scrolled back into
@@ -966,8 +1034,7 @@
 	opacity: 0.75;
 }
 
-/* Fold and resolve: two quiet pencil buttons just above the note's corner, on
- * hover or focus, so they never sit on a line of writing. */
+/* Fold and resolve: two quiet buttons above the note's corner on hover or focus. */
 .thread-note {
 	position: relative;
 }
@@ -983,7 +1050,12 @@
 	transition: opacity 150ms var(--ease-out);
 }
 
-.thread-note:hover .thread-note-controls,
+@media (hover: hover) and (pointer: fine) {
+	.thread-note:hover .thread-note-controls {
+		opacity: 1;
+	}
+}
+
 .thread-note-controls:focus-within {
 	opacity: 1;
 }
@@ -1006,20 +1078,23 @@
 	background: var(--paper-card);
 	color: var(--paper-viz-data);
 	cursor: pointer;
-	transition: background-color 150ms var(--ease-out), color 150ms var(--ease-out);
+	transition: transform 160ms var(--ease-out), background-color 150ms var(--ease-out), color 150ms var(--ease-out);
 }
 
-.thread-note-controls button:hover {
-	background-color: var(--paper-hover);
-	color: var(--paper-ink);
+@media (hover: hover) and (pointer: fine) {
+	.thread-note-controls button:hover {
+		background-color: var(--paper-hover);
+		color: var(--paper-ink);
+	}
 }
 
-.thread-note-controls button:active {
+.thread-note-controls button:active:not(:disabled) {
 	background-color: var(--paper-pressed);
-	transform: scale(0.94);
+	transform: scale(0.97);
+	transition-duration: 100ms;
 }
 
-/* A folded thread: a small paper dot with a hairline ring and the count of questions. */
+/* A folded thread: a small pin with a crisp border and tabular count. */
 .thread-pin {
 	box-sizing: border-box;
 	display: flex;
@@ -1030,23 +1105,26 @@
 	border-radius: 50%;
 	background-color: var(--paper-card);
 	color: var(--paper-ink);
-	font: 600 11px/1 Inter, system-ui, sans-serif;
+	font: 600 11px/1 var(--font-sans);
 	font-variant-numeric: tabular-nums;
-	box-shadow: 0 1px 2px rgba(60, 45, 20, 0.08);
+	box-shadow: var(--ds-shadow-border-small);
 	cursor: pointer;
-	transition: transform 150ms var(--ease-out);
+	transition: transform 160ms var(--ease-out);
 }
 
 .thread-pin--fresh {
 	animation: pin-place 200ms var(--ease-out);
 }
 
-.thread-pin:hover {
-	transform: scale(1.08);
+@media (hover: hover) and (pointer: fine) {
+	.thread-pin:hover {
+		transform: scale(1.06);
+	}
 }
 
-.thread-pin:active {
-	transform: scale(0.96);
+.thread-pin:active:not(:disabled) {
+	transform: scale(0.97);
+	transition-duration: 100ms;
 }
 
 /* Resolved: the check is written in ink, and the pin steps back. */
@@ -1058,7 +1136,7 @@
 @keyframes pin-place {
 	from {
 		opacity: 0;
-		transform: scale(0.6);
+		transform: scale(0.94);
 	}
 }
 
@@ -1100,7 +1178,7 @@
 	border-radius: 50%;
 	background-color: var(--paper-viz-data);
 	opacity: 0.35;
-	animation: thread-thinking 1.2s ease-in-out infinite;
+	animation: thread-thinking 1.2s var(--ease-in-out) infinite;
 }
 
 .thread-thinking span:nth-child(2) {
@@ -1147,7 +1225,7 @@
 	color: var(--paper-viz-data);
 }
 
-/* After a pen circle, a tiny sticky tab offers to ask about it. */
+/* After a pen circle, a compact shadow-bordered chip offers to ask about it. */
 .mark-chip {
 	position: absolute;
 	z-index: 400;
@@ -1157,36 +1235,39 @@
 	gap: 6px;
 	padding: 4px 10px 4px 8px;
 	border: none;
-	border-radius: 3px;
-	background-color: #fbf1b6;
-	box-shadow:
-		0 1px 1px rgba(60, 45, 20, 0.1),
-		0 4px 10px rgba(60, 45, 20, 0.14);
-	font-family: 'Inter', sans-serif;
+	border-radius: 6px;
+	background-color: var(--paper-card);
+	box-shadow: var(--ds-shadow-border-small);
+	font-family: var(--font-sans);
 	font-size: 11px;
-	color: #3b3320;
+	font-weight: 500;
+	color: var(--paper-ink);
 	cursor: pointer;
 	animation: paper-pop 140ms var(--ease-out);
-	transition: transform 160ms var(--ease-out);
+	transition: transform 160ms var(--ease-out), background-color 150ms var(--ease-out);
 }
 
 .mark-chip-dot {
 	width: 6px;
 	height: 6px;
 	border-radius: 50%;
-	background-color: #ae3b2c;
+	background-color: #e5484d;
 }
 
-.mark-chip:active {
+.mark-chip:active:not(:disabled) {
 	transform: scale(0.97);
 	transition-duration: 100ms;
 }
 
+@media (hover: hover) and (pointer: fine) {
+	.mark-chip:hover {
+		background-color: var(--paper-hover);
+	}
+}
+
 /*
- * The question card beside a mark is the same quiet paper as the thread note it
- * becomes: the board's card with one hairline and a faint shadow, straight on
- * the board. Each line of text keeps a 24 px rhythm. Enter asks; there is no
- * send button.
+ * The question card beside a mark is a shadow-bordered card straight on the
+ * board. Each line of text keeps a 24 px rhythm. Enter asks.
  */
 .mark-composer {
 	cursor: grab;
@@ -1199,10 +1280,10 @@
 	pointer-events: all;
 	width: 280px;
 	padding: var(--rule-top) 12px 14px 16px;
-	border: 1px solid var(--paper-viz-border);
-	border-radius: 6px;
-	background: var(--paper-panel);
-	box-shadow: 0 1px 1px rgba(60, 45, 20, 0.05);
+	border: 0;
+	border-radius: 10px;
+	background: var(--paper-card);
+	box-shadow: var(--ds-shadow-border-small);
 	animation: sticky-place 200ms var(--ease-out);
 }
 
@@ -1248,7 +1329,7 @@
 	flex-shrink: 0;
 	align-items: center;
 	gap: 5px;
-	font-family: 'Inter', sans-serif;
+	font-family: var(--font-sans);
 	font-size: 10px;
 	font-style: normal;
 	letter-spacing: 0.02em;
@@ -1261,7 +1342,7 @@
 	border-radius: 50%;
 	/* A listening mic is a named state: the accent. */
 	background-color: var(--paper-accent);
-	animation: listening-breathe 1.4s ease-in-out infinite;
+	animation: listening-breathe 1.4s var(--ease-in-out) infinite;
 }
 
 .mark-listening--heard .mark-listening-dot {
@@ -1271,12 +1352,12 @@
 @keyframes listening-breathe {
 	0%,
 	100% {
-		opacity: 0.35;
-		transform: scale(0.8);
+		opacity: 0.4;
+		transform: scale(0.92);
 	}
 	50% {
 		opacity: 1;
-		transform: scale(1.1);
+		transform: scale(1.06);
 	}
 }
 
@@ -1306,7 +1387,7 @@
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
-	font-family: 'Inter', sans-serif;
+	font-family: var(--font-sans);
 	font-size: 10px;
 	letter-spacing: 0.01em;
 	color: var(--sticky-muted);
@@ -1314,7 +1395,7 @@
 
 /*
  * Quiet arrivals. New chat rows, context tags, and todo items settle in with a
- * short fade and a 2 px rise, like ink appearing on paper. Nothing bounces.
+ * short fade and a 2 px rise. Nothing bounces.
  */
 .chat-panel.tl-theme__light .chat-history-section,
 .chat-panel.tl-theme__light .chat-history-change,
@@ -1383,8 +1464,19 @@
 		opacity: 0.6;
 	}
 
+	.chat-panel.tl-theme__light .new-chat-button:active:not(:disabled),
+	.chat-panel.tl-theme__light .chat-icon-button:active:not(:disabled),
+	.chat-panel--floating.tl-theme__light .chat-answer-more:active:not(:disabled),
+	.chat-panel--floating.tl-theme__light .chat-answer-show:active:not(:disabled),
+	.chat-panel--floating.tl-theme__light .chat-quiet-open:active:not(:disabled),
+	.chat-panel.tl-theme__light .chat-history-change-acceptance button:active:not(:disabled),
 	.chat-panel.tl-theme__light .agent-ask-choices button:active:not(:disabled),
-	.chat-panel.tl-theme__light .chat-input-submit:active:not(:disabled) {
+	.chat-panel.tl-theme__light .chat-input-submit:active:not(:disabled),
+	.chat-panel--ball.tl-theme__light .chat-ball:active,
+	.thread-note-controls button:active:not(:disabled),
+	.thread-pin:active:not(:disabled),
+	.mark-chip:active:not(:disabled),
+	.go-to-agent:active:not(:disabled) {
 		transform: none;
 	}
 }
@@ -1397,25 +1489,24 @@
 	user-select: none;
 }
 
-/* Keyboard focus: one forest ring for every control, so focus is always
- * visible, including on the ball and on the model choice. */
+/* Keyboard focus: double-ring focus for panel, ball, and floating chrome. */
 .chat-panel :is(button, select, a):focus-visible,
 .thread-note-controls button:focus-visible,
 .thread-pin:focus-visible,
 .mark-composer button:focus-visible {
-	outline: 2px solid var(--paper-accent);
-	outline-offset: 2px;
+	outline: none;
+	box-shadow: var(--ds-focus-ring);
 }
 
 .chat-panel--ball.tl-theme__light .chat-ball:focus-visible {
-	outline-offset: 3px;
+	outline: none;
+	box-shadow: var(--ds-focus-ring), var(--ds-shadow-border-large);
 }
 
 /* The model choice is a hidden select over its label, so the label shows the ring. */
 .chat-panel.tl-theme__light .chat-model-select:focus-within {
 	border-radius: 4px;
-	outline: 2px solid var(--paper-accent);
-	outline-offset: 2px;
+	box-shadow: var(--ds-focus-ring);
 }
 
 .chat-panel.tl-theme__light .chat-model-select select:focus-visible {
@@ -1445,12 +1536,12 @@
 	margin: 0;
 }
 
-/* LaTeX that does not parse shows as its source, in red pencil. */
+/* LaTeX that does not parse shows as its source, in error crimson. */
 .equation-error {
 	font-family: 'Source Serif 4 Variable', Georgia, serif;
 	font-style: italic;
 	font-size: 0.7em;
-	color: #ae3b2c;
+	color: #e5484d;
 	white-space: pre;
 }
 
@@ -1462,11 +1553,11 @@
 	min-width: 100%;
 	margin-top: 6px;
 	padding: 6px 8px;
-	border: 1px solid var(--paper-rule);
+	border: 0;
 	border-radius: 6px;
 	background: var(--paper-card);
-	box-shadow: 0 6px 16px rgba(60, 45, 20, 0.1);
-	font: 13px/1.4 ui-monospace, 'SF Mono', Menlo, monospace;
+	box-shadow: var(--ds-shadow-menu);
+	font: 13px/1.4 var(--font-mono);
 	color: var(--paper-ink);
 	resize: none;
 	outline: none;
@@ -1515,7 +1606,7 @@
 	padding: 1px 6px;
 	border-radius: 4px;
 	background: color-mix(in srgb, var(--paper-card) 85%, transparent);
-	font: 500 14px 'Inter', sans-serif;
+	font: 500 13px var(--font-mono);
 	font-variant-numeric: tabular-nums;
 	color: var(--paper-ink);
 	white-space: pre-wrap;
@@ -1528,13 +1619,20 @@
 	right: 8px;
 	bottom: 8px;
 	padding: 2px 7px;
-	border: 1px solid var(--paper-rule);
+	border: 0;
 	border-radius: 4px;
 	background: var(--paper-card);
+	box-shadow: inset 0 0 0 1px var(--paper-viz-border);
 	font: italic 13px 'Source Serif 4 Variable', Georgia, serif;
 	color: var(--tl-color-text-3);
 	cursor: pointer;
 	pointer-events: all;
+	transition: transform 160ms var(--ease-out), background-color 150ms var(--ease-out), color 150ms var(--ease-out);
+}
+
+.scene-formulas-toggle:active:not(:disabled) {
+	transform: scale(0.97);
+	transition-duration: 100ms;
 }
 
 .scene-save-template {
@@ -1542,25 +1640,52 @@
 	right: 56px;
 	bottom: 8px;
 	padding: 2px 8px;
-	border: 1px solid var(--paper-rule);
+	border: 0;
 	border-radius: 4px;
 	background: var(--paper-card);
-	font: 500 11px 'Inter', sans-serif;
+	box-shadow: inset 0 0 0 1px var(--paper-viz-border);
+	font: 500 11px var(--font-sans);
 	color: var(--tl-color-text-3);
 	cursor: pointer;
 	pointer-events: all;
 	opacity: 0;
-	transition: opacity 120ms ease;
+	transition:
+		opacity 150ms var(--ease-out),
+		transform 160ms var(--ease-out),
+		background-color 150ms var(--ease-out),
+		color 150ms var(--ease-out);
 }
 
-/* Saving is a quiet extra: it shows when the pointer is over the scene. */
-.scene-container:hover .scene-save-template {
+.scene-save-template:active:not(:disabled) {
+	transform: scale(0.97);
+	transition-duration: 100ms;
+}
+
+.scene-container:focus-within .scene-save-template {
 	opacity: 1;
+}
+
+@media (hover: hover) and (pointer: fine) {
+	.scene-container:hover .scene-save-template {
+		opacity: 1;
+	}
+
+	.scene-formulas-toggle:hover,
+	.scene-save-template:hover {
+		background: var(--paper-hover);
+		color: var(--paper-ink);
+	}
+}
+
+@media (hover: none) {
+	.scene-save-template {
+		opacity: 0.9;
+	}
 }
 
 .scene-formulas-toggle[aria-pressed='true'] {
 	color: var(--paper-ink);
-	border-color: var(--paper-ink);
+	box-shadow: inset 0 0 0 1px var(--paper-ink);
 }
 
 .scene-formulas {
@@ -1571,10 +1696,11 @@
 	max-height: 45%;
 	overflow: auto;
 	padding: 6px 10px;
-	border: 1px solid var(--paper-rule);
-	border-radius: 4px;
+	border: 0;
+	border-radius: 6px;
 	background: color-mix(in srgb, var(--paper-card) 94%, transparent);
-	font: 12px 'Inter', sans-serif;
+	box-shadow: inset 0 0 0 1px var(--paper-viz-border);
+	font: 12px var(--font-mono);
 	font-variant-numeric: tabular-nums;
 	color: var(--paper-ink);
 	pointer-events: all;
@@ -1589,7 +1715,7 @@
 }
 
 .scene-formula-failing {
-	color: #ae3b2c;
+	color: #e5484d;
 }
 
 /* A scene the agent is still writing: its controls wait until it lands. */
@@ -1613,17 +1739,18 @@
 }
 
 .scene-container .graph-plot .MafsView {
-	--mafs-blue: #2f5d8c;
-	--mafs-red: #ae3b2c;
+	--mafs-blue: #0062d1;
+	--mafs-red: #e5484d;
 }
 
 .graph-sheet {
 	display: flex;
 	flex-direction: column;
 	overflow: hidden;
-	border: 1px solid var(--paper-rule);
-	border-radius: 6px;
+	border: 0;
+	border-radius: 12px;
 	background: var(--paper-card);
+	box-shadow: var(--ds-shadow-border);
 }
 
 .graph-plot {
@@ -1652,10 +1779,10 @@
 
 .graph-plot .MafsView {
 	--mafs-bg: transparent;
-	--mafs-fg: #302f2a;
-	--mafs-line-color: #e6e2d9;
-	--mafs-origin-color: #a39d92;
-	--mafs-font-family: 'Inter', sans-serif;
+	--mafs-fg: #171717;
+	--mafs-line-color: #eaeaea;
+	--mafs-origin-color: #979797;
+	--mafs-font-family: var(--font-mono);
 	/* Tick numbers a size up from the default, so they read when the board is zoomed out. */
 	font-size: 13px;
 }
@@ -1694,7 +1821,7 @@
 	bottom: 8px;
 	margin: 0;
 	font: italic 12px 'Source Serif 4 Variable', Georgia, serif;
-	color: #ae3b2c;
+	color: #e5484d;
 }
 
 /* Parameters: one quiet slider row each, under the plot. */
@@ -1712,7 +1839,7 @@
 	align-items: center;
 	gap: 10px;
 	height: 28px;
-	font: 500 12px 'Inter', sans-serif;
+	font: 500 12px var(--font-sans);
 	color: var(--tl-color-text-3);
 	cursor: default;
 }
@@ -1737,7 +1864,9 @@
 	border: 0;
 	border-radius: 4px;
 	background: none;
-	font: inherit;
+	font-family: var(--font-mono);
+	font-size: 12px;
+	font-weight: 500;
 	font-variant-numeric: tabular-nums;
 	text-align: right;
 	color: var(--paper-ink);
@@ -1770,10 +1899,6 @@ input.shape-parameter-value:focus-visible {
  * 18 px hit area. The thumb grows by 1.4 while pointed at or held, and turns
  * the accent while it is dragged. Keyboard focus draws a 2 px ink ring 2 px
  * out. The fill is the input's --fill, set from its value.
- *
- * Proportions, states, and the ink budget follow Toolcraft's slider
- * (github.com/pixel-point/toolcraft, MIT License, Copyright (c) 2026 Pixel
- * Point), in Easel's inks. No code was copied.
  */
 .paper-range {
 	--fill: 0%;
@@ -1869,18 +1994,18 @@ input.shape-parameter-value:focus-visible {
 	}
 }
 
-/* Simulations: the arc in pencil, the ball in ink, and a play row. */
+/* Simulations: the arc in rule ink, the ball in full ink, and a play row. */
 .simulation-ground {
-	stroke: #a39d92;
+	stroke: var(--paper-viz-line-strong);
 	stroke-width: 1;
 }
 
 .simulation-path {
 	fill: none;
-	stroke: #ae3b2c;
+	stroke: #e5484d;
 	stroke-width: 1.5;
 	stroke-dasharray: 5 5;
-	opacity: 0.7;
+	opacity: 0.75;
 }
 
 .simulation-ball {
@@ -1888,7 +2013,7 @@ input.shape-parameter-value:focus-visible {
 }
 
 .simulation-readout {
-	font: 500 11px 'Inter', sans-serif;
+	font: 500 11px var(--font-mono);
 	fill: var(--tl-color-text-3);
 	font-variant-numeric: tabular-nums;
 }
@@ -1921,7 +2046,7 @@ input.shape-parameter-value:focus-visible {
 /* Where a scene or simulation is in its time, as the animation player shows it. */
 .player-time {
 	flex: none;
-	font: 500 11px 'Inter', sans-serif;
+	font: 500 11px var(--font-mono);
 	font-variant-numeric: tabular-nums;
 	white-space: nowrap;
 	color: var(--paper-viz-data);
@@ -1985,7 +2110,7 @@ input.shape-parameter-value:focus-visible {
 }
 
 .widget-placeholder-head {
-	font: 500 13px 'Inter', sans-serif;
+	font: 500 13px var(--font-sans);
 	color: var(--paper-ink);
 }
 
@@ -2002,13 +2127,26 @@ input.shape-parameter-value:focus-visible {
 
 .widget-restart {
 	padding: 3px 10px;
-	border: 1px solid var(--paper-rule);
-	border-radius: 4px;
+	border: 0;
+	border-radius: 6px;
 	background: var(--paper-card);
-	font: 500 12px 'Inter', sans-serif;
+	box-shadow: var(--ds-shadow-border);
+	font: 500 12px var(--font-sans);
 	color: var(--paper-ink);
 	cursor: pointer;
 	pointer-events: all;
+	transition: transform 160ms var(--ease-out), background-color 150ms var(--ease-out);
+}
+
+.widget-restart:active:not(:disabled) {
+	transform: scale(0.97);
+	transition-duration: 100ms;
+}
+
+@media (hover: hover) and (pointer: fine) {
+	.widget-restart:hover {
+		background: var(--paper-hover);
+	}
 }
 
 .widget-error {
@@ -2018,9 +2156,9 @@ input.shape-parameter-value:focus-visible {
 	bottom: 8px;
 	padding: 3px 8px;
 	border-radius: 4px;
-	background: color-mix(in srgb, #ae3b2c 12%, var(--paper-card));
-	font: 500 11px 'Inter', sans-serif;
-	color: #ae3b2c;
+	background: color-mix(in srgb, #e5484d 12%, var(--paper-card));
+	font: 500 11px var(--font-sans);
+	color: #e5484d;
 	pointer-events: none;
 }
 
@@ -2036,7 +2174,7 @@ input.shape-parameter-value:focus-visible {
 	border: 1px solid var(--paper-viz-border);
 	border-radius: 12px;
 	background: var(--paper-card);
-	font: 500 12px 'Inter', sans-serif;
+	font: 500 12px var(--font-sans);
 	color: var(--paper-viz-data);
 	pointer-events: none;
 }
@@ -2056,7 +2194,7 @@ input.shape-parameter-value:focus-visible {
 
 .video-frame,
 .video-making {
-	background: #fffdf8;
+	background: var(--paper-card);
 }
 
 .video-making {
@@ -2101,13 +2239,14 @@ input.shape-parameter-value:focus-visible {
 	border-radius: 12px;
 	background: var(--paper-card);
 	box-shadow: inset 0 0 0 1px var(--paper-viz-border);
-	font: 500 11px 'Inter', sans-serif;
+	font: 500 11px var(--font-sans);
 	color: var(--paper-ink);
 	white-space: nowrap;
 }
 
 .video-making-percent,
 .video-making-time {
+	font-family: var(--font-mono);
 	font-variant-numeric: tabular-nums;
 	color: var(--paper-viz-data);
 }
@@ -2116,12 +2255,19 @@ input.shape-parameter-value:focus-visible {
 	margin-left: auto;
 	cursor: pointer;
 	pointer-events: all;
-	transition: box-shadow 150ms var(--ease-out), background-color 150ms var(--ease-out);
+	transition: transform 160ms var(--ease-out), box-shadow 150ms var(--ease-out), background-color 150ms var(--ease-out);
 }
 
-.video-stop:hover {
-	background: var(--paper-hover);
-	box-shadow: inset 0 0 0 1px var(--paper-viz-border-hover);
+.video-stop:active:not(:disabled) {
+	transform: scale(0.97);
+	transition-duration: 100ms;
+}
+
+@media (hover: hover) and (pointer: fine) {
+	.video-stop:hover {
+		background: var(--paper-hover);
+		box-shadow: inset 0 0 0 1px var(--paper-viz-border-hover);
+	}
 }
 
 .video-stop:focus-visible {
@@ -2197,7 +2343,7 @@ input.shape-parameter-value:focus-visible {
 	padding: 0 8px;
 	border-top: 1px solid var(--paper-rule);
 	box-sizing: border-box;
-	font: 500 11px 'Inter', sans-serif;
+	font: 500 11px var(--font-sans);
 	color: var(--tl-color-text-3);
 }
 
@@ -2227,6 +2373,7 @@ input.shape-parameter-value:focus-visible {
 }
 
 .video-time {
+	font-family: var(--font-mono);
 	font-variant-numeric: tabular-nums;
 	white-space: nowrap;
 }
@@ -2251,7 +2398,7 @@ input.shape-parameter-value:focus-visible {
 	padding: 3px;
 	border-radius: 20px;
 	pointer-events: all;
-	font-family: var(--tl-font-sans, system-ui, sans-serif);
+	font-family: var(--font-sans);
 	font-size: 12.5px;
 	color: var(--tl-color-text-3);
 	transition: background-color 150ms var(--ease-out), box-shadow 150ms var(--ease-out);
@@ -2279,7 +2426,7 @@ input.shape-parameter-value:focus-visible {
 	cursor: pointer;
 	box-shadow:
 		var(--tl-shadow-1),
-		0 0 0 calc(var(--voice-ring) * 5px) rgba(52, 76, 65, 0.16);
+		0 0 0 calc(var(--voice-ring) * 5px) rgba(0, 114, 245, 0.16);
 	transition: background-color 120ms var(--ease-out), color 120ms var(--ease-out), box-shadow 80ms linear;
 	touch-action: none;
 }
@@ -2290,7 +2437,7 @@ input.shape-parameter-value:focus-visible {
 
 .voice-control--on .voice-mic {
 	border-color: transparent;
-	box-shadow: 0 0 0 calc(var(--voice-ring) * 5px) rgba(52, 76, 65, 0.16);
+	box-shadow: 0 0 0 calc(var(--voice-ring) * 5px) rgba(0, 114, 245, 0.16);
 }
 
 .voice-control--listening .voice-mic {
@@ -2302,7 +2449,7 @@ input.shape-parameter-value:focus-visible {
 .voice-control--thinking .voice-mic,
 .voice-control--working .voice-mic {
 	color: var(--paper-accent);
-	background: rgba(52, 76, 65, 0.08);
+	background: rgba(0, 114, 245, 0.08);
 }
 
 .voice-status {
@@ -2333,17 +2480,27 @@ input.shape-parameter-value:focus-visible {
 	color: var(--tl-color-text-3);
 	font: inherit;
 	cursor: pointer;
+	transition: transform 160ms var(--ease-out), background-color 150ms var(--ease-out), color 150ms var(--ease-out);
 }
 
-.voice-mode:hover,
-.voice-undo:hover,
-.voice-close:hover {
-	background: var(--paper-hover);
-	color: var(--tl-color-text-1);
+.voice-mode:active:not(:disabled),
+.voice-undo:active:not(:disabled),
+.voice-close:active:not(:disabled) {
+	transform: scale(0.97);
+	transition-duration: 100ms;
+}
+
+@media (hover: hover) and (pointer: fine) {
+	.voice-mode:hover,
+	.voice-undo:hover,
+	.voice-close:hover {
+		background: var(--paper-hover);
+		color: var(--tl-color-text-1);
+	}
 }
 
 .voice-mode--on {
-	background: rgba(52, 76, 65, 0.1);
+	background: rgba(0, 114, 245, 0.1);
 	color: var(--paper-accent);
 }
 
@@ -2365,10 +2522,11 @@ input.shape-parameter-value:focus-visible {
 	gap: 2px;
 	height: 24px;
 	padding: 0 2px 0 10px;
-	border: 1px solid var(--paper-viz-border);
+	border: 0;
 	border-radius: 12px;
 	background: var(--paper-card);
-	font-family: 'Inter', sans-serif;
+	box-shadow: inset 0 0 0 1px var(--paper-viz-border);
+	font-family: var(--font-sans);
 	font-size: 12px;
 	color: var(--paper-ink);
 	white-space: nowrap;
@@ -2393,15 +2551,19 @@ input.shape-parameter-value:focus-visible {
 	font: inherit;
 	color: var(--paper-ink);
 	cursor: pointer;
-	transition: background-color 150ms var(--ease-out);
+	transition: transform 160ms var(--ease-out), background-color 150ms var(--ease-out);
 }
 
-.part-controls button:hover:not(:disabled) {
-	background: var(--paper-hover);
+@media (hover: hover) and (pointer: fine) {
+	.part-controls button:hover:not(:disabled) {
+		background: var(--paper-hover);
+	}
 }
 
 .part-controls button:active:not(:disabled) {
 	background: var(--paper-pressed);
+	transform: scale(0.97);
+	transition-duration: 100ms;
 }
 
 .part-controls button:disabled {
@@ -2410,8 +2572,8 @@ input.shape-parameter-value:focus-visible {
 }
 
 .part-controls button:focus-visible {
-	outline: 2px solid var(--paper-accent);
-	outline-offset: 2px;
+	outline: none;
+	box-shadow: var(--ds-focus-ring);
 }
 
 /* An animation that stopped or failed: its sentence and reason, on the same pill surface. */
@@ -2452,25 +2614,33 @@ input.shape-parameter-value:focus-visible {
 	border-radius: 12px;
 	background: var(--paper-card);
 	box-shadow: inset 0 0 0 1px var(--paper-viz-border);
-	font: 500 12px 'Inter', sans-serif;
+	font: 500 12px var(--font-sans);
 	color: var(--paper-ink);
 	cursor: pointer;
-	transition: background-color 150ms var(--ease-out);
+	transition: transform 160ms var(--ease-out), background-color 150ms var(--ease-out);
 }
 
 .paper-style-toggle {
 	margin: 8px 8px 0 0;
 }
 
-.paper-style-toggle:hover,
-.paper-style-close:hover {
-	background: var(--paper-hover);
+@media (hover: hover) and (pointer: fine) {
+	.paper-style-toggle:hover,
+	.paper-style-close:hover {
+		background: var(--paper-hover);
+	}
+}
+
+.paper-style-toggle:active:not(:disabled),
+.paper-style-close:active:not(:disabled) {
+	transform: scale(0.97);
+	transition-duration: 100ms;
 }
 
 .paper-style-toggle:focus-visible,
 .paper-style-close:focus-visible {
-	outline: 2px solid var(--paper-accent);
-	outline-offset: 2px;
+	outline: none;
+	box-shadow: var(--ds-focus-ring);
 }
 
 .paper-style-panel {
@@ -2527,10 +2697,18 @@ input.shape-parameter-value:focus-visible {
 	text-decoration: underline;
 	text-underline-offset: 2px;
 	cursor: pointer;
+	transition: transform 160ms var(--ease-out), background-color 150ms var(--ease-out);
 }
 
-.chat-panel.tl-theme__light .chat-history-change-kept-remove:hover {
-	background: var(--paper-hover);
+@media (hover: hover) and (pointer: fine) {
+	.chat-panel.tl-theme__light .chat-history-change-kept-remove:hover {
+		background: var(--paper-hover);
+	}
+}
+
+.chat-panel.tl-theme__light .chat-history-change-kept-remove:active:not(:disabled) {
+	transform: scale(0.97);
+	transition-duration: 100ms;
 }
 
 /* After a value was brought into range, the note sits above the value, clear of the track. */
@@ -2539,4 +2717,20 @@ input.shape-parameter-value:focus-visible {
 	bottom: calc(100% + 4px);
 	color: var(--paper-ink);
 	font-size: 12px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.scene-formulas-toggle:active:not(:disabled),
+	.scene-save-template:active:not(:disabled),
+	.widget-restart:active:not(:disabled),
+	.video-stop:active:not(:disabled),
+	.voice-mode:active:not(:disabled),
+	.voice-undo:active:not(:disabled),
+	.voice-close:active:not(:disabled),
+	.part-controls button:active:not(:disabled),
+	.paper-style-toggle:active:not(:disabled),
+	.paper-style-close:active:not(:disabled),
+	.chat-panel.tl-theme__light .chat-history-change-kept-remove:active:not(:disabled) {
+		transform: none;
+	}
 }
