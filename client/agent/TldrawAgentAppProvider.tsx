@@ -110,7 +110,7 @@ export const TldrawAgentAppProvider = memo(function TldrawAgentAppProvider({
 		;(window as any).agentApp = instance
 		;(window as any).agent = defaultAgent
 		;(window as any).editor = editor
-		const voice = new VoiceManager(defaultAgent, { persist: !!instance.board })
+		const voice = new VoiceManager(defaultAgent, { boardId, persist: !!instance.board })
 		;(window as any).voice = voice
 
 		const configAbort = new AbortController()

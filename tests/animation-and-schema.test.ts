@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
@@ -180,12 +180,22 @@ test('Manim install_guard sandboxes file reads/writes, network sockets, subproce
 	const dir = mkdtempSync(join(tmpdir(), 'easel-guard-test-'))
 	const jobDir = join(dir, 'job')
 	const cacheDir = join(dir, 'cache')
+	const extBin = join(dir, 'extbin')
 	const outsideFile = join(dir, 'outside.txt')
 	const fakeFfmpeg = join(jobDir, 'ffmpeg')
+	const extPdftex = join(extBin, 'pdftex')
+	const extLatex = join(extBin, 'latex')
+	const extBadSymlink = join(extBin, 'pdflatex')
+	const jobLatexSymlink = join(jobDir, 'latex')
 
-	spawnSync('mkdir', ['-p', jobDir, cacheDir])
+	spawnSync('mkdir', ['-p', jobDir, cacheDir, extBin])
 	writeFileSync(fakeFfmpeg, '#!/bin/sh\necho fake\n')
 	chmodSync(fakeFfmpeg, 0o755)
+	writeFileSync(extPdftex, '#!/bin/sh\nexit 0\n')
+	chmodSync(extPdftex, 0o755)
+	symlinkSync(extPdftex, extLatex)
+	symlinkSync('/bin/sh', extBadSymlink)
+	symlinkSync(extPdftex, jobLatexSymlink)
 	const dotDevVars = join(jobDir, '.dev.vars')
 	writeFileSync(dotDevVars, 'MISTRAL_API_KEY=secret\n')
 
@@ -199,6 +209,9 @@ cache_dir = ${JSON.stringify(cacheDir)}
 repo_pkg = ${JSON.stringify(join(REPO_ROOT, 'package.json'))}
 outside_file = ${JSON.stringify(outsideFile)}
 fake_ffmpeg = ${JSON.stringify(fakeFfmpeg)}
+ext_latex = ${JSON.stringify(extLatex)}
+ext_bad_symlink = ${JSON.stringify(extBadSymlink)}
+job_latex_symlink = ${JSON.stringify(jobLatexSymlink)}
 dot_dev_vars = ${JSON.stringify(dotDevVars)}
 
 easel_run.install_guard(job_dir, [cache_dir])
@@ -209,6 +222,9 @@ with open(ok_file, 'w') as f:
     f.write('hello')
 with open(ok_file, 'r') as f:
     assert f.read() == 'hello'
+
+# Trusted external TeX symlink (latex -> pdftex) is allowed
+assert subprocess.Popen([ext_latex]).wait() == 0
 
 results = {}
 def expect_blocked(name, fn):
@@ -226,6 +242,8 @@ expect_blocked('write_outside', lambda: open(outside_file, 'w'))
 expect_blocked('socket_connect', lambda: socket.socket().connect(('127.0.0.1', 80)))
 expect_blocked('popen_sh', lambda: subprocess.Popen(['/bin/sh', '-c', 'echo hi']))
 expect_blocked('popen_fake_ffmpeg', lambda: subprocess.Popen([fake_ffmpeg]))
+expect_blocked('popen_job_latex_symlink', lambda: subprocess.Popen([job_latex_symlink]))
+expect_blocked('popen_pdflatex_to_sh', lambda: subprocess.Popen([ext_bad_symlink]))
 
 print(json.dumps(results))
 `

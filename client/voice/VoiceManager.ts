@@ -926,7 +926,7 @@ export class VoiceManager {
 
 	private saveLine(line: VoiceLine) {
 		if (!this.options.persist) return
-		void fetch(`/board/${this.options.boardId ?? 'default'}/transcripts`, {
+		void fetch(`/board/${encodeURIComponent(this.options.boardId ?? 'default')}/transcripts`, {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify({ speaker: line.speaker, text: line.text, ts: line.ts }),

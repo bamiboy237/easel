@@ -123,6 +123,19 @@ BLOCKED_ATTRIBUTES = {
 
 # Programs Manim itself runs, for formulas.
 ALLOWED_PROGRAMS = {"latex", "pdflatex", "xelatex", "lualatex", "dvisvgm", "kpsewhich", "ffmpeg", "ffprobe"}
+# Resolved executable basenames allowed behind symlinks (e.g., latex/pdflatex -> pdftex,
+# xelatex -> xetex, lualatex -> luahbtex/luatex across TeX Live / MacTeX / TinyTeX).
+ALLOWED_PROGRAM_TARGETS = ALLOWED_PROGRAMS | {
+    "pdftex",
+    "xetex",
+    "luatex",
+    "luahbtex",
+    "etex",
+    "tex",
+    "euptex",
+    "uptex",
+    "ptex",
+}
 
 
 def emit(event):
@@ -242,12 +255,15 @@ def install_guard(job_dir, cache_dirs):
         if not resolved:
             return False
         try:
+            resolved_dir = os.path.realpath(os.path.dirname(os.path.abspath(resolved)))
             real = os.path.realpath(resolved)
         except Exception:
             return False
-        if os.path.basename(real) not in ALLOWED_PROGRAMS:
+        if any(inside(resolved_dir, d) for d in temp_dirs):
             return False
         if any(inside(real, d) for d in temp_dirs):
+            return False
+        if os.path.basename(real) not in ALLOWED_PROGRAM_TARGETS:
             return False
         return os.access(real, os.X_OK)
 
