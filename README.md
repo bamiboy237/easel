@@ -101,7 +101,7 @@ easel/
 | `easel doctor` | Inspect Node.js, dependencies, API keys, and Python/Manim status |
 | `npm run dev` | Start Vite frontend and Cloudflare Worker dev server directly (`127.0.0.1:5173`) |
 | `npm run typecheck` | Run TypeScript typechecking (`tsc --noEmit`) |
-| `npm test` | Run all 32 Node unit, CLI, and security tests across `tests/*.test.ts` |
+| `npm test` | Run all 34 Node unit, CLI, and security tests across `tests/*.test.ts` |
 | `npm run build` | Build split production client chunks and Cloudflare Worker bundle (`dist/`) |
 | `npm run check:controls -- http://127.0.0.1:5173` | Run the 115-point Playwright UI control and contrast suite |
 | `npm run check:e2e -- http://127.0.0.1:5173` | Run end-to-end live canvas generation, slider, and Undo/Restore tests |

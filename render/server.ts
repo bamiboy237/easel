@@ -563,8 +563,8 @@ function pickFrames(steps: { beat?: number; time: number }[]): number[] {
 function ffmpegFrame(video: string, time: number, out: string) {
 	const args =
 		time < 0
-			? ['-v', 'error', '-y', '-sseof', '-0.5', '-i', video, '-update', '1', out]
-			: ['-v', 'error', '-y', '-ss', time.toFixed(3), '-i', video, '-frames:v', '1', out]
+			? ['-v', 'error', '-y', '-sseof', '-0.5', '-i', video, '-update', '1', '-c:v', 'png', '-f', 'image2', out]
+			: ['-v', 'error', '-y', '-ss', time.toFixed(3), '-i', video, '-frames:v', '1', '-c:v', 'png', '-f', 'image2', out]
 	return new Promise<void>((resolveFrame, reject) => {
 		const child = spawn('ffmpeg', args, { stdio: 'ignore' })
 		activeFfmpeg.add(child)
@@ -792,7 +792,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
 		if (!existsSync(out)) {
 			if (!existsSync(join(dir, 'video.mp4'))) throw new HttpError(404, 'Not found.')
 			await mkdir(join(dir, 'frames'), { recursive: true })
-			const tmp = `${out}.tmp-${randomBytes(4).toString('hex')}`
+			const tmp = join(dir, 'frames', `t${Math.round(t * 1000)}.tmp-${randomBytes(4).toString('hex')}.png`)
 			try {
 				await ffmpegFrame(join(dir, 'video.mp4'), t, tmp)
 				await rename(tmp, out)

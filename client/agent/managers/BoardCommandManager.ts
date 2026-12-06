@@ -515,6 +515,7 @@ export class BoardCommandManager {
 		const restoreShapes: TLShape[] = []
 		const restoreOthers: TLRecord[] = []
 
+		const keptAddedShapes = new Set<string>()
 		const addedRecords = Object.values(diff.added)
 		for (const record of addedRecords) {
 			if (record.typeName !== 'shape') continue
@@ -522,6 +523,7 @@ export class BoardCommandManager {
 			if (!current || current.typeName !== 'shape') continue
 			if (humanChangedSince(record.id, lastRev.get(record.id) ?? firstRev)) {
 				kept.push({ id: record.id, reason: 'edited' })
+				keptAddedShapes.add(record.id)
 				continue
 			}
 			const connected = editor
@@ -529,6 +531,7 @@ export class BoardCommandManager {
 				.some((binding: TLBinding) => !(binding.id in diff.added) && humanChangedSince(binding.id, firstRev))
 			if (connected) {
 				kept.push({ id: record.id, reason: 'connected' })
+				keptAddedShapes.add(record.id)
 				continue
 			}
 			toDelete.push(current.id)
@@ -546,10 +549,14 @@ export class BoardCommandManager {
 			if (current.typeName === 'binding') {
 				const binding = current as TLBinding
 				if (
-					editor.store.has(binding.fromId) &&
-					!deletingSet.has(binding.fromId) &&
-					editor.store.has(binding.toId) &&
-					!deletingSet.has(binding.toId)
+					shouldPreserveAddedBinding({
+						fromId: binding.fromId,
+						toId: binding.toId,
+						fromExists: editor.store.has(binding.fromId),
+						toExists: editor.store.has(binding.toId),
+						deletingIds: deletingSet,
+						keptAddedShapeIds: keptAddedShapes,
+					})
 				) {
 					continue
 				}
@@ -1007,4 +1014,28 @@ export function asksToEditText(userText: string): boolean {
 
 export function asksToDelete(userText: string): boolean {
 	return DELETE_WORDS.test(userText)
+}
+
+export function shouldPreserveAddedBinding({
+	fromId,
+	toId,
+	fromExists,
+	toExists,
+	deletingIds,
+	keptAddedShapeIds,
+}: {
+	fromId: string
+	toId: string
+	fromExists: boolean
+	toExists: boolean
+	deletingIds: ReadonlySet<string>
+	keptAddedShapeIds: ReadonlySet<string>
+}): boolean {
+	return (
+		(keptAddedShapeIds.has(fromId) || keptAddedShapeIds.has(toId)) &&
+		fromExists &&
+		!deletingIds.has(fromId) &&
+		toExists &&
+		!deletingIds.has(toId)
+	)
 }

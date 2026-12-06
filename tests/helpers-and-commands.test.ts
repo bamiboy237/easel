@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { AgentModelNameManager } from '../client/agent/managers/AgentModelNameManager.ts'
+import { shouldPreserveAddedBinding } from '../client/agent/managers/BoardCommandManager.ts'
+import type { TldrawAgent } from '../client/agent/TldrawAgent.ts'
 import { typesetText } from '../shared/format/typesetText.ts'
 import {
 	DEFAULT_MODEL_NAME,
 	getAgentModelDefinition,
 	getDefaultModelForProviders,
+	isModelAvailableForConfiguredProviders,
 	isValidModelName,
 } from '../shared/models.ts'
 import { parseAgentAction } from '../shared/schema/parseAgentAction.ts'
@@ -147,5 +151,89 @@ test('parseAgentAction validates schema-compliant actions and rejects invalid pa
 		() => parseAgentAction({ _type: 'update', update: { _type: 'rectangle', shapeId: 'b1', x: 'bad', y: 0, w: 100, h: 60 } }, 'working'),
 		/Invalid update instruction/
 	)
+})
+
+test('shouldPreserveAddedBinding removes bindings between pre-existing shapes unless a kept added endpoint relies on it', () => {
+	assert.equal(
+		shouldPreserveAddedBinding({
+			fromId: 'shape:existing-arrow',
+			toId: 'shape:existing-box',
+			fromExists: true,
+			toExists: true,
+			deletingIds: new Set(),
+			keptAddedShapeIds: new Set(),
+		}),
+		false
+	)
+
+	assert.equal(
+		shouldPreserveAddedBinding({
+			fromId: 'shape:new-arrow',
+			toId: 'shape:existing-box',
+			fromExists: true,
+			toExists: true,
+			deletingIds: new Set(),
+			keptAddedShapeIds: new Set(['shape:new-arrow']),
+		}),
+		true
+	)
+
+	assert.equal(
+		shouldPreserveAddedBinding({
+			fromId: 'shape:new-arrow',
+			toId: 'shape:deleted-box',
+			fromExists: true,
+			toExists: true,
+			deletingIds: new Set(['shape:deleted-box']),
+			keptAddedShapeIds: new Set(['shape:new-arrow']),
+		}),
+		false
+	)
+
+	assert.equal(
+		shouldPreserveAddedBinding({
+			fromId: 'shape:new-arrow',
+			toId: 'shape:missing-box',
+			fromExists: true,
+			toExists: false,
+			deletingIds: new Set(),
+			keptAddedShapeIds: new Set(['shape:new-arrow']),
+		}),
+		false
+	)
+})
+
+test('AgentModelNameManager preserves persisted ChatGPT selections while falling back unconfigured API-key models', () => {
+	assert.equal(isModelAvailableForConfiguredProviders('gpt-6.1-sol', ['mistral']), true)
+	assert.equal(isModelAvailableForConfiguredProviders('gpt-6.1-terra-plan', ['mistral']), true)
+	assert.equal(isModelAvailableForConfiguredProviders('claude-opus-5', ['mistral']), false)
+	assert.equal(isModelAvailableForConfiguredProviders('deepseek-v4-1-flash', ['mistral']), true)
+
+	const stubAgent = {} as TldrawAgent
+
+	// Fresh default adopts server default
+	const fresh = new AgentModelNameManager(stubAgent)
+	fresh.applyServerConfig({ configuredProviders: ['mistral'], defaultModel: 'deepseek-v4-1-flash' })
+	assert.equal(fresh.getModelName(), 'deepseek-v4-1-flash')
+
+	// Persisted API-key model for unconfigured provider falls back to server default
+	const unconfiguredPersisted = new AgentModelNameManager(stubAgent)
+	unconfiguredPersisted.setModelName('claude-opus-5', 'persisted')
+	unconfiguredPersisted.applyServerConfig({ configuredProviders: ['mistral'], defaultModel: 'deepseek-v4-1-flash' })
+	assert.equal(unconfiguredPersisted.getModelName(), 'deepseek-v4-1-flash')
+
+	// Persisted ChatGPT plan selections are preserved even when API keys are configured
+	for (const planModel of ['gpt-6.1-sol', 'gpt-6.1-terra-plan'] as const) {
+		const chatgptPersisted = new AgentModelNameManager(stubAgent)
+		chatgptPersisted.setModelName(planModel, 'persisted')
+		chatgptPersisted.applyServerConfig({ configuredProviders: ['mistral'], defaultModel: 'deepseek-v4-1-flash' })
+		assert.equal(chatgptPersisted.getModelName(), planModel)
+	}
+
+	// Explicit user choices are preserved regardless of configuredProviders
+	const explicitUser = new AgentModelNameManager(stubAgent)
+	explicitUser.setModelName('claude-opus-5', 'user')
+	explicitUser.applyServerConfig({ configuredProviders: ['mistral'], defaultModel: 'deepseek-v4-1-flash' })
+	assert.equal(explicitUser.getModelName(), 'claude-opus-5')
 })
 

@@ -3,7 +3,7 @@ import {
 	AgentModelName,
 	AgentModelProvider,
 	DEFAULT_MODEL_NAME,
-	getAgentModelDefinition,
+	isModelAvailableForConfiguredProviders,
 	isValidModelName,
 } from '../../../shared/models'
 import type { TldrawAgent } from '../TldrawAgent'
@@ -74,8 +74,7 @@ export class AgentModelNameManager extends BaseAgentManager {
 			return
 		}
 		if (this.selectionSource === 'persisted' && config.configuredProviders && config.configuredProviders.length > 0) {
-			const currentProvider = getAgentModelDefinition(this.getModelName()).provider
-			if (!config.configuredProviders.includes(currentProvider)) {
+			if (!isModelAvailableForConfiguredProviders(this.getModelName(), config.configuredProviders)) {
 				this.$modelName.set(this.defaultModelName)
 				this.selectionSource = 'default'
 			}

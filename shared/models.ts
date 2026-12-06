@@ -238,3 +238,12 @@ export function getAgentModelDefinition(modelName: AgentModelName): AgentModelDe
 	}
 	return definition
 }
+
+export function isModelAvailableForConfiguredProviders(
+	modelName: AgentModelName,
+	configuredProviders: readonly AgentModelProvider[]
+): boolean {
+	const provider = getAgentModelDefinition(modelName).provider
+	if (provider === 'chatgpt') return true
+	return configuredProviders.includes(provider)
+}
