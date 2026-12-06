@@ -13,7 +13,7 @@
 		"dev": "vite --host 127.0.0.1",
 		"preview": "vite preview",
 		"typecheck": "tsc --noEmit",
-		"test": "node --experimental-strip-types --test tests/**/*.test.ts",
+		"test": "node --test-force-exit --import ./tests/register.mjs --test tests/*.test.ts",
 		"chatgpt": "node chatgpt/helper.ts",
 		"render": "node render/server.ts",
 		"check:controls": "node scripts/check-controls.mjs"

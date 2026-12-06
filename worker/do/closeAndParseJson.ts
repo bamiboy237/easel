@@ -52,12 +52,9 @@ export function closeAndParseJson(input: string) {
 		text = text.slice(0, -1)
 	} else if (text.endsWith(':')) {
 		text += 'null'
-	} else if (/"[^"]*"\s*$/.test(text) && stack.at(-1) === '{') {
+	} else if (/(?:^|\{|,)\s*"[^"]*"\s*$/.test(text) && stack.at(-1) === '{') {
 		// Unfinished property name like `{"a":1,"key"` — remove the dangling key.
-		const withoutKey = text.replace(/,?\s*"[^"]*"\s*$/, '')
-		if (withoutKey.length > 0 && withoutKey !== text) {
-			text = withoutKey
-		}
+		text = text.replace(/,\s*"[^"]*"\s*$/, '').replace(/\{\s*"[^"]*"\s*$/, '{')
 	} else if (/[:,\[{]\s*(?:t|tr|tru|f|fa|fal|fals|n|nu|nul|-|-?\d+\.(?:\d*[eE][+-]?)?|-?\d+[eE][+-]?)$/i.test(text)) {
 		// Incomplete boolean, null, or number literal after a value delimiter.
 		const stripped = text.replace(/([:,\[{])\s*(?:t|tr|tru|f|fa|fal|fals|n|nu|nul|-|-?\d+\.(?:\d*[eE][+-]?)?|-?\d+[eE][+-]?)$/i, '$1')
