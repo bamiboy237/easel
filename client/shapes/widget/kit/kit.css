@@ -5,26 +5,26 @@
  * for prose and labels, a quiet sans for controls, and one muted green accent.
  */
 :root {
-	/* The widget sits on the board's warm paper, a shade lighter than the canvas. */
-	--paper-card: #fdfcf8;
-	--paper-hover: #f2f0eb;
-	--paper-pressed: #e7e4dc;
-	--paper-rule: #e6e2d9;
-	--paper-ink: #1f1e1b;
-	--paper-accent: #344c41;
-	--paper-viz-grid: #efede7;
-	--paper-viz-fill-dim: #e0dfdd;
-	--paper-viz-fill: #d2d2d0;
-	--paper-viz-line: #bcbcb9;
-	--paper-viz-line-strong: #9a9a97;
-	--paper-viz-data: #747471;
-	--paper-viz-border: rgba(31, 30, 27, 0.12);
-	--paper-viz-border-hover: rgba(31, 30, 27, 0.2);
-	/* The data inks: charcoal, red pencil, blue pencil, green. */
-	--ink-0: #302f2a;
-	--ink-1: #ae3b2c;
-	--ink-2: #2f5d8c;
-	--ink-3: #344c41;
+	/* The widget sits on the elevated white card surface above the canvas. */
+	--paper-card: #ffffff;
+	--paper-hover: #f2f2f2;
+	--paper-pressed: #ebebeb;
+	--paper-rule: #eaeaea;
+	--paper-ink: #171717;
+	--paper-accent: #0072f5;
+	--paper-viz-grid: #efefef;
+	--paper-viz-fill-dim: #dfdfdf;
+	--paper-viz-fill: #d1d1d1;
+	--paper-viz-line: #b9b9b9;
+	--paper-viz-line-strong: #979797;
+	--paper-viz-data: #6f6f6f;
+	--paper-viz-border: rgba(23, 23, 23, 0.12);
+	--paper-viz-border-hover: rgba(23, 23, 23, 0.2);
+	/* The data inks: ink, crimson, blue, green. */
+	--ink-0: #171717;
+	--ink-1: #e5484d;
+	--ink-2: #0062d1;
+	--ink-3: #398e4a;
 	--serif: 'Easel Serif', Georgia, 'Times New Roman', serif;
 	--sans: system-ui, -apple-system, 'Segoe UI', sans-serif;
 	--ease-out: cubic-bezier(0.23, 1, 0.32, 1);

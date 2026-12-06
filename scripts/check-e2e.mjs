@@ -184,7 +184,7 @@ async function main() {
 		)
 
 		// Verify plotted graph curve and live slider update (falling back cleanly if model chose a scene)
-		let firstCurveBefore = null
+		let curvesBefore = null
 		const hasGraph = physicsTypes.includes('graph')
 		if (hasGraph) {
 			const graphCurveStats = await page.locator('.graph-container .graph-plot').evaluateAll((plots) =>
@@ -193,7 +193,7 @@ async function main() {
 						.map((p) => p.getAttribute('d') || '')
 						.filter((d) => d.startsWith('M') && d.length > 20)
 					const err = plot.querySelector('.graph-error')?.textContent?.trim() || ''
-					return { count: paths.length, firstD: paths[0] || null, err }
+					return { count: paths.length, paths, err }
 				})
 			)
 			const allPlotted = graphCurveStats.length > 0 && graphCurveStats.every((g) => g.count > 0)
@@ -203,7 +203,7 @@ async function main() {
 				'Test 1 (Graph) plotted non-empty SVG curve',
 				`${graphCurveStats.map((g) => g.count).join(',')} curves${errNote ? ` (errors: ${errNote})` : ''}`
 			)
-			firstCurveBefore = graphCurveStats.find((g) => g.firstD)?.firstD ?? null
+			curvesBefore = graphCurveStats.flatMap((g) => g.paths)
 		}
 
 		// Exercise live slider if rendered
@@ -224,17 +224,19 @@ async function main() {
 			const after = await firstSlider.evaluate((el) => el.value)
 			record(after !== before, 'Test 1 parameter slider updates live value', `${before} -> ${after} (range ${min}..${max})`)
 
-			if (hasGraph && firstCurveBefore) {
-				const firstCurveAfter = await page
+			if (hasGraph && curvesBefore && curvesBefore.length > 0) {
+				const curvesAfter = await page
 					.locator('.graph-container .graph-plot svg path')
-					.evaluateAll((els) => {
-						const ds = els.map((e) => e.getAttribute('d') || '').filter((d) => d.startsWith('M') && d.length > 20)
-						return ds[0] || null
-					})
+					.evaluateAll((els) =>
+						els.map((e) => e.getAttribute('d') || '').filter((d) => d.startsWith('M') && d.length > 20)
+					)
+				const changedCount = curvesBefore.filter((d, i) => d !== curvesAfter[i]).length
+				const anyUpdated =
+					curvesAfter.length > 0 && (changedCount > 0 || curvesAfter.length !== curvesBefore.length)
 				record(
-					Boolean(firstCurveAfter && firstCurveAfter !== firstCurveBefore),
+					anyUpdated,
 					'Test 1 slider dynamically updates plotted curve',
-					firstCurveAfter ? `path len ${firstCurveBefore.length} -> ${firstCurveAfter.length}` : 'missing path'
+					curvesAfter.length > 0 ? `${changedCount}/${curvesAfter.length} curves updated` : 'missing path'
 				)
 			}
 		} else {
@@ -273,34 +275,60 @@ async function main() {
 		const expandBtn = page.locator('.chat-answer-more, .chat-quiet-open').first()
 		if (await expandBtn.isVisible().catch(() => false)) {
 			await expandBtn.click()
-			await page.waitForTimeout(200)
+			await page.locator('.chat-panel:not(.chat-panel--floating)').waitFor({ state: 'visible', timeout: 5000 })
+			await page.waitForTimeout(260)
 		}
 
 		const lastSection = page.locator('.chat-history-section').last()
-		const undoButtons = lastSection.locator('.chat-history-change-acceptance button', { hasText: 'Undo' })
-		const undoTotal = await undoButtons.count()
-		if (undoTotal > 0) {
-			for (let i = undoTotal - 1; i >= 0; i--) {
-				await lastSection.locator('.chat-history-change-acceptance button', { hasText: 'Undo' }).last().click()
-				await page.waitForTimeout(250)
+		const initialUndoTotal = await lastSection.locator('.chat-history-change-acceptance button', { hasText: 'Undo' }).count()
+		if (initialUndoTotal > 0) {
+			const undoTrace = [afterFollowupCount]
+			for (let step = 0; step < 10; step++) {
+				const undoBtn = lastSection.locator('.chat-history-change-acceptance button', { hasText: 'Undo' })
+				if ((await undoBtn.count()) === 0) break
+				await undoBtn.last().click()
+				await page.waitForTimeout(300)
+				undoTrace.push(await page.evaluate(() => window.editor.getCurrentPageShapeIds().size))
 			}
-			const countAfterUndo = await page.evaluate(() => window.editor.getCurrentPageShapeIds().size)
+			const countAfterUndo = undoTrace.at(-1)
+			const undoOk = countAfterUndo === beforeFollowupCount
+			if (!undoOk) {
+				const cmdSummary = await page.evaluate(() =>
+					window.agentApp.agents
+						.getAgents()[0]
+						.commands.getHistory()
+						.map((c) => ({
+							type: c.type,
+							origin: c.origin,
+							status: c.status,
+							rev: c.rev,
+							passId: c.passId?.slice(0, 8),
+							added: Object.keys(c.payload.added).length,
+							updated: Object.keys(c.payload.updated).length,
+							removed: Object.keys(c.payload.removed).length,
+						}))
+				)
+				console.log('  [debug undo command history]', JSON.stringify(cmdSummary))
+			}
 			record(
-				countAfterUndo === beforeFollowupCount,
+				undoOk,
 				'Test 2 Undo reverts follow-up passes while keeping first pass',
-				`${afterFollowupCount} -> ${countAfterUndo} shapes (expected ${beforeFollowupCount})`
+				`${afterFollowupCount} -> ${countAfterUndo} shapes (expected ${beforeFollowupCount}; trace: ${undoTrace.join(' -> ')})`
 			)
 
-			const restoreTotal = await lastSection.locator('.chat-history-change-acceptance button', { hasText: 'Restore' }).count()
-			for (let i = 0; i < restoreTotal; i++) {
-				await lastSection.locator('.chat-history-change-acceptance button', { hasText: 'Restore' }).first().click()
-				await page.waitForTimeout(250)
+			const restoreTrace = [countAfterUndo]
+			for (let step = 0; step < 10; step++) {
+				const restoreBtn = lastSection.locator('.chat-history-change-acceptance button', { hasText: 'Restore' })
+				if ((await restoreBtn.count()) === 0) break
+				await restoreBtn.first().click()
+				await page.waitForTimeout(300)
+				restoreTrace.push(await page.evaluate(() => window.editor.getCurrentPageShapeIds().size))
 			}
-			const countAfterRestore = await page.evaluate(() => window.editor.getCurrentPageShapeIds().size)
+			const countAfterRestore = restoreTrace.at(-1)
 			record(
 				countAfterRestore === afterFollowupCount,
 				'Test 2 Restore brings follow-up passes back',
-				`${countAfterUndo} -> ${countAfterRestore} shapes (expected ${afterFollowupCount})`
+				`${countAfterUndo} -> ${countAfterRestore} shapes (expected ${afterFollowupCount}; trace: ${restoreTrace.join(' -> ')})`
 			)
 		} else {
 			record(false, 'Test 2 Undo button visible in chat history', 'no Undo button found in last section')

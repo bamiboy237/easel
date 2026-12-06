@@ -48,8 +48,8 @@ declare module 'tldraw' {
 
 export type GraphShape = TLShape<typeof GRAPH_TYPE>
 
-/** Each plotted function takes the next ink: charcoal, red pencil, blue, forest. */
-export const PLOT_INKS = ['#302F2A', '#AE3B2C', '#2F5D8C', '#344C41']
+/** Each plotted function takes the next ink: charcoal, red, blue, green. */
+export const PLOT_INKS = ['#171717', '#E5484D', '#0062D1', '#398E4A']
 
 /** The ink of a graph's curve. */
 export function curveInk(functions: GraphFunction[], i: number) {

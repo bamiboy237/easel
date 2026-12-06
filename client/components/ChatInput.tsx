@@ -93,6 +93,7 @@ export function ChatInput({
 				/>
 				<span className="chat-actions">
 					<label className="chat-model-select" title="Model">
+						<span className={isGenerating ? 'chat-status-dot chat-status-dot--active' : 'chat-status-dot'} aria-hidden />
 						<span>{formatModelName(modelName)}</span>
 						<select value={modelName} onChange={(e) => agent.modelName.setModelName(e.target.value as AgentModelName)}>
 							{Object.values(AGENT_MODEL_DEFINITIONS).map((model) => (

@@ -8,7 +8,14 @@
 		"name": "Guy-robert Bogning"
 	},
 	"type": "module",
+	"bin": {
+		"easel": "./bin/easel.mjs"
+	},
 	"scripts": {
+		"start": "node bin/easel.mjs",
+		"easel": "node bin/easel.mjs",
+		"setup": "node bin/easel.mjs setup",
+		"doctor": "node bin/easel.mjs doctor",
 		"build": "vite build",
 		"dev": "vite --host 127.0.0.1",
 		"preview": "vite preview",
@@ -25,6 +32,8 @@
 		"@ai-sdk/mistral": "^2.0.59",
 		"@ai-sdk/openai": "^2.0.106",
 		"@dagrejs/dagre": "^3.1.3",
+		"@fontsource-variable/geist": "^5.3.0",
+		"@fontsource-variable/geist-mono": "^5.3.0",
 		"@fontsource-variable/source-serif-4": "^5.3.1",
 		"acorn": "^8.19.0",
 		"ai": "^5.0.194",

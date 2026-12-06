@@ -12,31 +12,28 @@ Easel pairs a `tldraw`-based paper board with a Cloudflare Worker streaming agen
 
 Requirements: Node.js 22+, npm, and a Mistral API key (or any supported provider key).
 
+Install dependencies and link the `easel` CLI:
+
 ```bash
 git clone <your-fork-or-repo-url>
 cd easel
-npm install
+./scripts/install.sh
 ```
 
-Create `.dev.vars` (gitignored) from `.dev.vars.example`:
-
-```env
-MISTRAL_API_KEY=your_mistral_api_key
-```
-
-Start the local Vite + Cloudflare Worker dev server:
+Start everything with one command (syncs environment keys like `MISTRAL_API_KEY` into `.dev.vars`, starts the Manim render server on `8790`, optional ChatGPT helper if configured, and the Vite + Cloudflare Worker server on `5173`):
 
 ```bash
-npm run dev
+easel
 ```
+
+Useful CLI subcommands and flags:
+
+- `easel setup`: Interactive API key setup saved to `.dev.vars` (`0600`).
+- `easel doctor`: Verify Node.js, installed packages, API providers, and Manim availability.
+- `easel --no-render`: Start the app without launching the Python Manim render server.
+- `easel --port <n>`: Override the frontend dev server port (default `5173`).
 
 Open `http://localhost:5173`. To isolate separate topics or test sessions cleanly in local persistence, append `?board=<slug>` (for example, `http://localhost:5173/?board=oscillator`).
-
-Optional Manim rendering server (only needed for `render_animation` MP4 videos; Python 3.12+ with Manim installed):
-
-```bash
-npm run render:server
-```
 
 ## Models
 
@@ -65,11 +62,15 @@ On startup, the client queries `/config` and selects the default model for the c
 
 ```text
 easel/
+  bin/
+    easel.mjs                 # Single-command launcher (dev, setup, doctor) + process supervisor
+    easel-lib.mjs             # CLI arg parser, .dev.vars sync, and provider defaults
   client/
     App.tsx                   # Board routing (?board=<slug>), editor setup, voice + UI chrome
     agent/                    # Agent loop, BoardStore, BoardCommandManager, persistence, lints
     actions/                  # 25+ action executors (graph, scene, diagram, widget, pen, etc.)
     shapes/                   # Custom tldraw ShapeUtils + math expression compiler & ODE stepper
+    theme/                    # DESIGN.md Geist palette, shadow-bordered cards, motion discipline
     parts/                    # Prompt context collectors (board facts, viewport, blurry/peripheral)
     voice/                    # Optional Realtime voice transport, cues, and focus follow
   shared/
@@ -84,25 +85,31 @@ easel/
     server.ts                 # Local Manim HTTP render & health server
     py/                       # easel.py AST checker + install_guard OS/network sandbox
   scripts/
-    check-controls.mjs        # Playwright paper-UI typography, contrast, slider, & progress audit (115 checks)
+    install.sh                # Node >= 22 check, npm install, global easel link, doctor check
+    check-controls.mjs        # Playwright Geist-paper UI typography, contrast, slider, & progress audit (115 checks)
     check-e2e.mjs             # Multi-board live LLM E2E verification with curve & Undo/Restore checks
-  tests/                      # Node test runner suite covering parser, math, sandbox, diagram, & schemas
+  tests/                      # Node test runner suite covering CLI, parser, math, sandbox, diagram, & schemas
 ```
 
 ## Scripts
 
 | Command | Description |
 | --- | --- |
-| `npm run dev` | Start Vite frontend and Cloudflare Worker dev server (`127.0.0.1:5173`) |
+| `./scripts/install.sh` | Install dependencies, link global `easel` CLI, and run environment diagnostics |
+| `easel` | Sync `.dev.vars` keys and start render server, optional ChatGPT helper, and Vite dev server |
+| `easel setup` | Interactively configure provider API keys in `.dev.vars` (`0600`) |
+| `easel doctor` | Inspect Node.js, dependencies, API keys, and Python/Manim status |
+| `npm run dev` | Start Vite frontend and Cloudflare Worker dev server directly (`127.0.0.1:5173`) |
 | `npm run typecheck` | Run TypeScript typechecking (`tsc --noEmit`) |
-| `npm test` | Run all 27 Node unit and security tests across `tests/*.test.ts` |
+| `npm test` | Run all 32 Node unit, CLI, and security tests across `tests/*.test.ts` |
 | `npm run build` | Build split production client chunks and Cloudflare Worker bundle (`dist/`) |
 | `npm run check:controls -- http://127.0.0.1:5173` | Run the 115-point Playwright UI control and contrast suite |
 | `npm run check:e2e -- http://127.0.0.1:5173` | Run end-to-end live canvas generation, slider, and Undo/Restore tests |
-| `npm run render:server` | Start the local Python Manim render server for `render_animation` |
+| `npm run render` | Start the local Python Manim render server standalone on port `8790` |
 
 ## Docs
 
+- [`DESIGN.md`](DESIGN.md): Visual tokens, typography, elevation shadow-borders, focus rings, and motion rules.
 - [`CLAUDE.md`](CLAUDE.md): Repository conventions, invariants, and verification workflow.
 - [`docs/design.md`](docs/design.md): Product architecture, shape system, and interaction design.
 - [`docs/quality-climb.md`](docs/quality-climb.md): Notes on rendering quality and iterative board checks.

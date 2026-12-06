@@ -9,8 +9,8 @@
 	'use strict'
 	const SVG = 'http://www.w3.org/2000/svg'
 	const MINUS = '−'
-	const INKS = ['#302f2a', '#ae3b2c', '#2f5d8c', '#344c41']
-	const ACCENT = '#344c41'
+	const INKS = ['#171717', '#e5484d', '#0062d1', '#398e4a']
+	const ACCENT = '#0072f5'
 
 	const el = (tag, attrs, parent) => {
 		const node = document.createElementNS(SVG, tag)
