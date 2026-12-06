@@ -54,6 +54,11 @@ interface Integration {
 }
 
 const cache = new WeakMap<object, Integration>()
+const compiledExpressionCache = new Map<string, CompiledExpression>()
+
+function isTriggered(value: number): boolean {
+	return !Number.isNaN(value) && value !== 0
+}
 
 /**
  * The state at time t, as a scope entry per variable. `key` is any object that
@@ -73,7 +78,7 @@ export function stateAt(
 	while (index > 0 && checkpoints[index].t > target) index--
 	let current = cloneCheckpoint(checkpoints[index])
 	// Extend the checkpoints as time moves forward, then step to the exact time.
-	while (current.t + STEP <= target + 1e-12) {
+	while (current.stoppedAt === null && current.t + STEP <= target + 1e-12) {
 		current = step(system, integration, base, current)
 		const slot = Math.round(current.t / CHECKPOINT_EVERY)
 		if (Math.abs(current.t - slot * CHECKPOINT_EVERY) < STEP / 2 && slot === checkpoints.length) {
@@ -88,12 +93,18 @@ export function stateAt(
 function getIntegration(system: SteppedSystem, base: Scope, key: object): Integration {
 	const hit = cache.get(key)
 	if (hit) return hit
-	const compile = (source: string) => {
-		try {
-			return compileExpression(source)
-		} catch {
-			return () => NaN
+	const compile = (source: string): CompiledExpression => {
+		let fn = compiledExpressionCache.get(source)
+		if (!fn) {
+			try {
+				fn = compileExpression(source)
+			} catch {
+				fn = () => NaN
+			}
+			if (compiledExpressionCache.size > 1000) compiledExpressionCache.clear()
+			compiledExpressionCache.set(source, fn)
 		}
+		return fn
 	}
 	const compiled = {
 		rates: system.variables.map((v) => compile(v.rate)),
@@ -113,7 +124,7 @@ function getIntegration(system: SteppedSystem, base: Scope, key: object): Integr
 		return value
 	})
 	const start: Checkpoint = { t: 0, state, armed: [], stoppedAt: null }
-	start.armed = compiled.events.map((e) => e.when(fullScope(system, base, start.t, start.state)) !== 0)
+	start.armed = compiled.events.map((e) => isTriggered(e.when(fullScope(system, base, start.t, start.state))))
 	const integration = { checkpoints: [start], compiled }
 	cache.set(key, integration)
 	return integration
@@ -145,22 +156,27 @@ function step(system: SteppedSystem, integration: Integration, base: Scope, from
 	let stoppedAt: number | null = null
 	const armed = [...from.armed]
 	let scope = fullScope(system, base, t, state)
-	integration.compiled.events.forEach((event, i) => {
-		const now = event.when(scope) !== 0
+	for (let i = 0; i < integration.compiled.events.length; i++) {
+		const event = integration.compiled.events[i]
+		const now = isTriggered(event.when(scope))
 		// An event fires as its condition turns true, not on every step it stays true.
 		if (now && !armed[i]) {
 			const next = [...state]
 			for (const [index, value] of event.set) next[index] = value(scope)
 			state = next
 			scope = fullScope(system, base, t, state)
-			if (system.events[i].stop) stoppedAt = t
+			if (system.events[i].stop) {
+				stoppedAt = t
+				armed[i] = true
+				break
+			}
 			// A reset can make the condition false again, such as a bounce that puts
 			// the ball back on the floor, so the event is armed for the next time.
-			armed[i] = event.when(scope) !== 0
+			armed[i] = isTriggered(event.when(scope))
 		} else {
 			armed[i] = now
 		}
-	})
+	}
 	return { t, state, armed, stoppedAt }
 }
 

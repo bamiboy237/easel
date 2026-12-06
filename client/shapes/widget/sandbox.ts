@@ -38,23 +38,35 @@ const RESERVED_PREFIX = '__easel'
  * loop, recursion, or callback ends with an error. Returns the code, or the
  * problem to give back to the model.
  */
+const GUARDED_JS_CACHE = new Map<string, { code: string } | { error: string }>()
+const MAX_GUARDED_CACHE = 128
+
 export function guardLoops(js: string): { code: string } | { error: string } {
+	const cached = GUARDED_JS_CACHE.get(js)
+	if (cached) return cached
+	const fail = (error: string) => {
+		const res = { error }
+		if (GUARDED_JS_CACHE.size >= MAX_GUARDED_CACHE) GUARDED_JS_CACHE.delete(GUARDED_JS_CACHE.keys().next().value!)
+		GUARDED_JS_CACHE.set(js, res)
+		return res
+	}
 	let ast: AstNode
 	try {
 		ast = parse(js, { ecmaVersion: 'latest', sourceType: 'script' }) as unknown as AstNode
 	} catch (error) {
-		return { error: `The script does not parse: ${(error as Error).message}` }
+		return fail(`The script does not parse: ${(error as Error).message}`)
 	}
 	// The script runs inside a function, so its names (such as top or name)
 	// never clash with the window's own. It must parse there too: a top-level
 	// return or await is not allowed in a widget.
 	try {
-		parse(`(() => {\n${js}\n})()`, { ecmaVersion: 'latest', sourceType: 'script' })
+		parse(`(() => {\n'use strict';\n${js}\n})()`, { ecmaVersion: 'latest', sourceType: 'script' })
 	} catch (error) {
-		return { error: `The script does not run inside a function: ${(error as Error).message}` }
+		return fail(`The script does not run inside a function: ${(error as Error).message}`)
 	}
 	const edits: { at: number; text: string; close?: boolean; order?: number }[] = []
 	let reserved: string | null = null
+	let hasWith = false
 	// The guard goes after any directives, such as "use strict", so they still apply.
 	const atBlockStart = (body: AstNode) => {
 		const statements = (body.body as AstNode[]) ?? []
@@ -69,6 +81,7 @@ export function guardLoops(js: string): { code: string } | { error: string } {
 		}
 		if (!node || typeof node !== 'object' || typeof (node as AstNode).type !== 'string') return
 		const n = node as AstNode
+		if (n.type === 'WithStatement') hasWith = true
 		// The guard is a global, so a name that could shadow it is refused.
 		if (n.type === 'Identifier' && String(n.name).startsWith(RESERVED_PREFIX)) reserved = String(n.name)
 		if (LOOPS.has(n.type)) {
@@ -97,7 +110,8 @@ export function guardLoops(js: string): { code: string } | { error: string } {
 		}
 	}
 	visit(ast)
-	if (reserved) return { error: `The script uses the name ${reserved}; names starting with ${RESERVED_PREFIX} are reserved.` }
+	if (hasWith) return fail('The script uses a "with" statement, which is not allowed.')
+	if (reserved) return fail(`The script uses the name ${reserved}; names starting with ${RESERVED_PREFIX} are reserved.`)
 	// Edits are applied from the end, so each keeps its position. Where several
 	// land at one position, the text must read: closings of inner nodes first,
 	// then outer closings, then openings of outer nodes, then inner openings.
@@ -111,7 +125,10 @@ export function guardLoops(js: string): { code: string } | { error: string } {
 	})
 	let code = js
 	for (const edit of edits) code = code.slice(0, edit.at) + edit.text + code.slice(edit.at)
-	return { code }
+	const result = { code }
+	if (GUARDED_JS_CACHE.size >= MAX_GUARDED_CACHE) GUARDED_JS_CACHE.delete(GUARDED_JS_CACHE.keys().next().value!)
+	GUARDED_JS_CACHE.set(js, result)
+	return result
 }
 
 /** Elements a widget's HTML may not hold: they run code, load from the network, or navigate. */
@@ -120,23 +137,37 @@ const BLOCKED_ELEMENTS = ['script', 'iframe', 'frame', 'frameset', 'object', 'em
 /** Attributes that load or navigate, which may only point inside the widget. */
 const URL_ATTRIBUTES = new Set(['href', 'src', 'srcset', 'action', 'formaction', 'poster', 'background', 'ping', 'xlink:href', 'data'])
 
-function isInsideUrl(value: string): boolean {
-	const v = value.trim().toLowerCase()
-	return v === '' || v.startsWith('#') || v.startsWith('data:image/') || v.startsWith('blob:')
+const SAFE_RASTER_DATA_URL = /^data:image\/(?:png|jpe?g|gif|webp|avif)(?:;[a-z0-9=+-]+)*,/i
+
+function isInsideUrl(value: string, attrName?: string): boolean {
+	const v = value.replace(/[\u0000-\u0020\u007f]/g, '').toLowerCase()
+	if (v === '' || v.startsWith('#')) return true
+	// Navigation links (href / xlink:href / action) must only target in-document anchors.
+	if (attrName === 'href' || attrName === 'xlink:href' || attrName === 'action' || attrName === 'formaction') {
+		return false
+	}
+	return SAFE_RASTER_DATA_URL.test(v) || v.startsWith('blob:')
+}
+
+function sanitizeRoot(root: Element | DocumentFragment) {
+	for (const el of root.querySelectorAll(BLOCKED_ELEMENTS.join(','))) el.remove()
+	for (const el of root.querySelectorAll('*')) {
+		for (const attr of [...el.attributes]) {
+			const name = attr.name.toLowerCase()
+			if (name.startsWith('on')) el.removeAttribute(attr.name)
+			else if (URL_ATTRIBUTES.has(name) && !isInsideUrl(attr.value, name)) el.removeAttribute(attr.name)
+			else if (name === 'target') el.removeAttribute(attr.name)
+		}
+		if (el.tagName === 'TEMPLATE' && 'content' in el) {
+			sanitizeRoot((el as HTMLTemplateElement).content)
+		}
+	}
 }
 
 /** The widget's HTML without anything that runs code, loads, or navigates. */
 export function sanitizeWidgetHtml(html: string): string {
 	const doc = new DOMParser().parseFromString(`<body>${html}</body>`, 'text/html')
-	for (const el of doc.body.querySelectorAll(BLOCKED_ELEMENTS.join(','))) el.remove()
-	for (const el of doc.body.querySelectorAll('*')) {
-		for (const attr of [...el.attributes]) {
-			const name = attr.name.toLowerCase()
-			if (name.startsWith('on')) el.removeAttribute(attr.name)
-			else if (URL_ATTRIBUTES.has(name) && !isInsideUrl(attr.value)) el.removeAttribute(attr.name)
-			else if (name === 'target') el.removeAttribute(attr.name)
-		}
-	}
+	sanitizeRoot(doc.body)
 	return doc.body.innerHTML
 }
 
@@ -153,9 +184,9 @@ export function sanitizeWidgetCss(css: string): string {
 	return out.replace(/</g, '\\3c ')
 }
 
-/** Text safe to put inside a script element. */
+/** Text safe to put inside a script element without breaking literals, regexes, or comments. */
 function scriptSafe(text: string): string {
-	return text.replace(/<\/(script)/gi, '<\\/$1').replace(/<!--/g, '<\\!--')
+	return text.replace(/<\/(script)/gi, '\\x3c/$1').replace(/<!--/g, '\\x3c!--')
 }
 
 export interface WidgetSource {
@@ -182,12 +213,35 @@ export interface WidgetDocumentOptions {
 	 * board, so a game or a countdown does not restart by itself after a reload.
 	 */
 	holdClocks?: boolean
+	/** Build a pure script-free HTML/CSS preview while the script streams. */
+	preview?: boolean
 }
 
 /** The board's serif, embedded, since the frame cannot load fonts. */
 const FONT_FACES = `@font-face{font-family:'Easel Serif';font-style:normal;font-weight:200 900;src:url(${serif}) format('woff2')}@font-face{font-family:'Easel Serif';font-style:italic;font-weight:200 900;src:url(${serifItalic}) format('woff2')}`
 
 export function buildWidgetDocument(source: WidgetSource, values: WidgetValues, options: WidgetDocumentOptions = {}): { doc: string } | { error: string } {
+	if (options.preview) {
+		const csp = [
+			"default-src 'none'",
+			"script-src 'none'",
+			"style-src 'unsafe-inline'",
+			'img-src data: blob:',
+			'font-src data:',
+			'media-src data: blob:',
+			"connect-src 'none'",
+			"worker-src 'none'",
+			"frame-src 'none'",
+			"form-action 'none'",
+			"base-uri 'none'",
+			"webrtc 'block'",
+		].join('; ')
+		const doc = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}">
+<style>${FONT_FACES}html,body{margin:0;padding:0;overflow:hidden}${sanitizeWidgetCss(kitCss)}</style>
+<style>${sanitizeWidgetCss(source.css)}</style>
+</head><body>${sanitizeWidgetHtml(source.html)}</body></html>`
+		return { doc }
+	}
 	const guarded = guardLoops(source.js)
 	if ('error' in guarded) return guarded
 	const nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('')
@@ -213,6 +267,7 @@ export function buildWidgetDocument(source: WidgetSource, values: WidgetValues, 
 <script nonce="${nonce}">${HIDE_NONCE}${scriptSafe(kitJs)}</script>
 </head><body>${sanitizeWidgetHtml(source.html)}
 <script nonce="${nonce}">${HIDE_NONCE}(() => {
+'use strict';
 ${scriptSafe(guarded.code)}
 })()
 </script>${options.smoke ? `<script nonce="${nonce}">${HIDE_NONCE}${scriptSafe(SMOKE_HARNESS)}</script>` : ''}</body></html>`
@@ -246,20 +301,31 @@ for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChan
 	lock(window, name, { value: undefined, writable: false });
 }
 // A child frame would bring fresh copies of what was removed, so frames are
-// unreachable from script and are removed as soon as they are added.
+// unreachable from script and blocked synchronously as well as asynchronously.
+const BLOCKED_TAG_RE = /^(?:IFRAME|FRAME|FRAMESET|OBJECT|EMBED|PORTAL|APPLET|SCRIPT|BASE)$/i;
 for (const type of [window.HTMLIFrameElement, window.HTMLFrameElement, window.HTMLObjectElement, window.HTMLEmbedElement]) {
 	if (!type) continue;
 	for (const name of ['contentWindow', 'contentDocument']) lock(type.prototype, name, { get() { return null } });
 	lock(type.prototype, 'getSVGDocument', { value() { return null }, writable: false });
 }
+const origCreateElement = Document.prototype.createElement;
+Document.prototype.createElement = function (tagName, options) {
+	if (BLOCKED_TAG_RE.test(String(tagName))) throw new Stop('Widgets cannot create embedded frames or scripts.');
+	return origCreateElement.call(this, tagName, options);
+};
+const origCreateElementNS = Document.prototype.createElementNS;
+Document.prototype.createElementNS = function (ns, tagName, options) {
+	if (BLOCKED_TAG_RE.test(String(tagName).split(':').pop() || '')) throw new Stop('Widgets cannot create embedded frames or scripts.');
+	return origCreateElementNS.call(this, ns, tagName, options);
+};
 new MutationObserver((records) => {
 	for (const r of records) for (const node of r.addedNodes) {
 		if (node.nodeType !== 1) continue;
-		if (/^(IFRAME|FRAME|OBJECT|EMBED)$/.test(node.nodeName)) node.remove();
-		else for (const el of node.querySelectorAll('iframe,frame,object,embed')) el.remove();
+		if (BLOCKED_TAG_RE.test(node.nodeName)) node.remove();
+		else for (const el of node.querySelectorAll('iframe,frame,frameset,object,embed,portal,applet,script,base')) el.remove();
 	}
 }).observe(document, { childList: true, subtree: true });
-let values = ${JSON.stringify(values).replace(/</g, '\\u003c')};
+let values = ${JSON.stringify(values).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029')};
 const SMOKE = ${smoke ? 'true' : 'false'};
 const listeners = [];
 let started = 0, pending = false, stopped = false;
@@ -342,7 +408,7 @@ const receive = (next) => {
 	for (const kind of ['params', 'state']) {
 		for (const [k, e] of Object.entries(overlay[kind])) {
 			const hostNow = (values[kind] || {})[k], hostBefore = (prev[kind] || {})[k];
-			if (e.durable ? same(hostNow, e.value) || now - e.at > 1500 : !same(hostNow, hostBefore)) delete overlay[kind][k];
+			if (e.durable ? same(hostNow, e.value) || now - e.at > 2500 : !same(hostNow, hostBefore)) delete overlay[kind][k];
 		}
 	}
 	for (const callback of listeners) { try { callback(easel) } catch (e) { report(e) } }
@@ -443,9 +509,9 @@ const release = () => {
 	holding = false;
 	post({ type: 'resumed' });
 	for (const [id, q] of queued) {
-		if (q.kind === 'raf') ids.set(id, real.raf(q.fn));
-		else if (q.kind === 'interval') ids.set(id, real.si(q.fn, q.delay, ...q.args));
-		else ids.set(id, real.st(q.fn, q.delay, ...q.args));
+		const realId =
+			q.kind === 'raf' ? real.raf(q.fn) : q.kind === 'interval' ? real.si(q.fn, q.delay, ...q.args) : real.st(q.fn, q.delay, ...q.args);
+		ids.set(id, { kind: q.kind, realId });
 	}
 	queued.clear();
 };
@@ -453,10 +519,16 @@ if (HOLD) {
 	window.setTimeout = (fn, delay, ...args) => hold('timeout', fn, delay, args) ?? real.st(fn, delay, ...args);
 	window.setInterval = (fn, delay, ...args) => hold('interval', fn, delay, args) ?? real.si(fn, delay, ...args);
 	window.requestAnimationFrame = (fn) => hold('raf', fn, 0, []) ?? real.raf(fn);
-	const clear = (fallback) => (id) => { if (queued.delete(id)) return; if (ids.has(id)) { const r = ids.get(id); ids.delete(id); real.ct(r); real.ci(r); real.caf(r); return } fallback(id) };
-	window.clearTimeout = clear(real.ct);
-	window.clearInterval = clear(real.ci);
-	window.cancelAnimationFrame = clear(real.caf);
+	const clear = (isRaf, fallback) => (id) => {
+		const q = queued.get(id);
+		if (q && (q.kind === 'raf') === isRaf) { queued.delete(id); return }
+		const entry = ids.get(id);
+		if (entry && (entry.kind === 'raf') === isRaf) { ids.delete(id); fallback(entry.realId); return }
+		fallback(id);
+	};
+	window.clearTimeout = clear(false, real.ct);
+	window.clearInterval = clear(false, real.ci);
+	window.cancelAnimationFrame = clear(true, real.caf);
 	for (const type of ['pointerdown', 'keydown']) window.addEventListener(type, (e) => { if (e.isTrusted) release() }, true);
 }
 lock(easel, 'resume', { value: release, writable: false });

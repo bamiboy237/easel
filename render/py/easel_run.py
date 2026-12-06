@@ -175,19 +175,81 @@ def check_source(source):
 
 
 def install_guard(job_dir, cache_dirs):
-    """Block sockets, other programs, and writes outside the job's folders, for the rest of the run."""
+    """Block sockets, other programs, sensitive reads, and writes outside the job's folders."""
+    import shutil
+
     writable = [os.path.realpath(d) for d in [job_dir, *cache_dirs, "/dev/null"]]
+    temp_dirs = writable[:-1]
+    repo_root = os.path.dirname(os.path.dirname(HERE))
+    try:
+        import pwd
+
+        real_home = os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir)
+    except Exception:
+        real_home = os.path.realpath(os.path.expanduser("~"))
+    allowed_prefixes = [
+        d
+        for d in [
+            *temp_dirs,
+            HERE,
+            os.path.realpath(sys.prefix),
+            os.path.realpath(sys.base_prefix),
+            os.path.join(real_home, ".cache"),
+            os.path.join(real_home, ".local"),
+            os.path.join(real_home, "manim-venv"),
+            os.path.join(real_home, ".venvs"),
+        ]
+        if d
+    ]
+    sensitive_names = {".dev.vars", ".env", ".ssh", ".aws", ".gnupg", ".config", ".git-credentials", ".netrc", "id_rsa", "id_ed25519"}
+    blocked_exact = {"/etc/shadow", "/etc/passwd", "/etc/gshadow", "/proc/self/environ", "/proc/1/environ"}
+
+    def inside(real, folder):
+        return real == folder or real.startswith(folder + os.sep)
 
     def allowed_write(path):
         try:
             real = os.path.realpath(os.fsdecode(path))
         except Exception:
             return False
-        return any(real == d or real.startswith(d + os.sep) for d in writable)
+        return any(inside(real, d) for d in writable)
+
+    def allowed_read(path):
+        try:
+            raw = os.fsdecode(path)
+            real = os.path.realpath(raw)
+        except Exception:
+            return False
+        if real in blocked_exact or (real.startswith("/proc/") and real.endswith("/environ")):
+            return False
+        parts = set(real.split(os.sep))
+        if any(part in sensitive_names or part.startswith(".env.") for part in parts):
+            return False
+        if inside(real, repo_root) and not inside(real, HERE) and not any(inside(real, d) for d in temp_dirs):
+            return False
+        if inside(real, real_home) and not any(inside(real, d) for d in allowed_prefixes):
+            return False
+        return True
 
     def program_allowed(path):
-        name = os.path.basename(os.fsdecode(path)) if path else ""
-        return name in ALLOWED_PROGRAMS
+        if not path:
+            return False
+        raw = os.fsdecode(path)
+        name = os.path.basename(raw)
+        if name not in ALLOWED_PROGRAMS:
+            return False
+        resolved = raw if os.path.isabs(raw) else shutil.which(raw)
+        if not resolved:
+            return False
+        try:
+            real = os.path.realpath(resolved)
+        except Exception:
+            return False
+        if os.path.basename(real) not in ALLOWED_PROGRAMS:
+            return False
+        if any(inside(real, d) for d in temp_dirs):
+            return False
+        return os.access(real, os.X_OK)
 
     def hook(event, args):
         if event.startswith("socket.") or event in ("urllib.Request", "http.client.connect", "ftplib.connect", "smtplib.connect"):
@@ -195,7 +257,8 @@ def install_guard(job_dir, cache_dirs):
         if event == "subprocess.Popen":
             executable, argv = args[0], args[1]
             first = argv[0] if isinstance(argv, (list, tuple)) and argv else argv
-            if not program_allowed(executable or first) and not program_allowed(first):
+            target = executable or first
+            if not program_allowed(target):
                 raise PermissionError(f"An animation may not run {first}.")
         elif event in ("os.system", "os.exec", "os.spawn", "os.fork", "os.forkpty", "pty.spawn", "os.startfile", "ctypes.dlopen"):
             raise PermissionError(f"An animation may not use {event}.")
@@ -206,11 +269,17 @@ def install_guard(job_dir, cache_dirs):
             path, mode, flags = args
             if isinstance(path, int):
                 return
-            writing = (isinstance(mode, str) and any(c in mode for c in "wax+")) or (isinstance(flags, int) and flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT))
-            if writing and not allowed_write(path):
-                raise PermissionError(f"An animation may not write {path}.")
-        elif event in ("os.remove", "os.rmdir", "os.rename", "shutil.rmtree"):
-            if not allowed_write(args[0]):
+            writing = (isinstance(mode, str) and any(c in mode for c in "wax+")) or (isinstance(flags, int) and flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | getattr(os, "O_TRUNC", 0)))
+            if writing:
+                if not allowed_write(path):
+                    raise PermissionError(f"An animation may not write {path}.")
+            elif not allowed_read(path):
+                raise PermissionError(f"An animation may not read {path}.")
+        elif event in ("os.rename", "os.replace", "os.symlink", "os.link"):
+            if not allowed_write(args[0]) or not allowed_write(args[1]):
+                raise PermissionError("An animation may not change files outside its folder.")
+        elif event in ("os.remove", "os.rmdir", "shutil.rmtree", "os.truncate", "os.chmod", "os.chown"):
+            if isinstance(args[0], (str, bytes, os.PathLike)) and not allowed_write(args[0]):
                 raise PermissionError("An animation may not change files outside its folder.")
 
     sys.addaudithook(hook)
@@ -222,6 +291,11 @@ def set_limits(seconds):
 
         resource.setrlimit(resource.RLIMIT_CPU, (seconds + 5, seconds + 10))
         resource.setrlimit(resource.RLIMIT_FSIZE, (512 * 1024 * 1024, 512 * 1024 * 1024))
+        min_as = 4 * 1024 * 1024 * 1024
+        soft, hard = resource.getrlimit(resource.RLIMIT_AS)
+        if hard == resource.RLIM_INFINITY or hard >= min_as:
+            target = min_as if soft == resource.RLIM_INFINITY else max(soft, min_as)
+            resource.setrlimit(resource.RLIMIT_AS, (target, hard))
     except Exception:
         pass
 
@@ -574,6 +648,7 @@ def main():
     import importlib.util
 
     started = time.time()
+    scene = None
     try:
         spec = importlib.util.spec_from_file_location("scene", os.path.join(job_dir, "scene.py"))
         module = importlib.util.module_from_spec(spec)
@@ -585,7 +660,8 @@ def main():
             raise
         if first > 0 and drawn[0] == 0 and len(steps) <= first:
             # A part that starts after the scene's last animation has nothing to draw.
-            emit({"type": "done", "video": None, "empty": True, "duration": round(float(getattr(scene.renderer, "time", 0.0)), 3), "steps": steps, "layout": [], "seconds": round(time.time() - started, 2)})
+            renderer = getattr(scene, "renderer", None) if scene is not None else None
+            emit({"type": "done", "video": None, "empty": True, "duration": round(float(getattr(renderer, "time", 0.0)), 3), "steps": steps, "layout": [], "seconds": round(time.time() - started, 2)})
             return
         tb = traceback.extract_tb(error.__traceback__)
         mine = os.path.join(job_dir, "scene.py")

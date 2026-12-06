@@ -214,7 +214,7 @@ function Widget({ shape }: { shape: WidgetShape }) {
 				</div>
 				<div className="widget-frame" style={{ height: frameHeight }}>
 					{status === 'ready' ? (
-						<WidgetFrame shape={shape} height={frameHeight} interactive={interactive} />
+						<WidgetFrame key={shape.id} shape={shape} height={frameHeight} interactive={interactive} />
 					) : status === 'writing' && jobRunning && preview ? (
 						<WidgetPreview shape={shape} preview={preview} height={frameHeight} />
 					) : (
@@ -249,13 +249,16 @@ function Widget({ shape }: { shape: WidgetShape }) {
  * css in the same sandbox, with no script, under a note that it is not ready.
  */
 function WidgetPreview({ shape, preview, height }: { shape: WidgetShape; preview: { html: string; css: string }; height: number }) {
-	const built = useMemo(() => buildWidgetDocument({ html: preview.html, css: preview.css, js: '' }, { params: {}, state: {} }), [preview.html, preview.css])
+	const built = useMemo(
+		() => buildWidgetDocument({ html: preview.html, css: preview.css, js: '' }, { params: {}, state: {} }, { preview: true }),
+		[preview.html, preview.css]
+	)
 	if ('error' in built) return null
 	return (
 		<>
 			<iframe
 				title={`${shape.props.title || 'Widget'} (preview)`}
-				sandbox="allow-scripts"
+				sandbox=""
 				referrerPolicy="no-referrer"
 				allow=""
 				srcDoc={built.doc}
@@ -290,23 +293,32 @@ function WidgetFrame({ shape, height, interactive }: { shape: WidgetShape; heigh
 	const [restarts, setRestarts] = useState(0)
 	const [scriptError, setScriptError] = useState<string | null>(null)
 	const { html, css, js, params, state } = shape.props
+	const sourceKey = `${shape.id}\0${html}\0${css}\0${js}`
 
 	const values = useMemo(
 		() => ({ params: Object.fromEntries(Object.values(params).map((p) => [p.name, p.value])), state }),
 		[params, state]
 	)
 	const valuesRef = useRef(values)
-	valuesRef.current = values
+	useEffect(() => {
+		valuesRef.current = values
+	}, [values])
 
 	// The document is built only when the code changes or the user restarts it,
 	// never on a value change, so the frame keeps running as values arrive.
 	// A widget restored from the saved board holds its clocks until the user touches it.
 	const [held, setHeld] = useState(false)
 	const built = useMemo(
-		() => buildWidgetDocument({ html, css, js }, valuesRef.current, { holdClocks: !freshWidgets.has(shape.id) }),
+		() => buildWidgetDocument({ html, css, js }, values, { holdClocks: !freshWidgets.has(shape.id) }),
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-		[html, css, js, restarts]
+		[sourceKey, restarts]
 	)
+
+	useEffect(() => {
+		setPhase({ kind: 'starting' })
+		setScriptError(null)
+		setHeld(false)
+	}, [sourceKey])
 
 	const stop = (reason: string) => setPhase((p) => (p.kind === 'stopped' ? p : { kind: 'stopped', reason }))
 	const post = (message: unknown) => frameRef.current?.contentWindow?.postMessage(message, '*')
@@ -562,6 +574,8 @@ function WidgetFrame({ shape, height, interactive }: { shape: WidgetShape; heigh
 		snapshots.set(shape.id, entry)
 		return () => {
 			if (snapshots.get(shape.id) === entry) snapshots.delete(shape.id)
+			for (const resolve of pendingSnapshots.current.values()) resolve(null)
+			pendingSnapshots.current.clear()
 		}
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [shape.id])
@@ -570,6 +584,8 @@ function WidgetFrame({ shape, height, interactive }: { shape: WidgetShape; heigh
 	const loads = useRef(0)
 	useEffect(() => {
 		loads.current = 0
+		for (const resolve of pendingSnapshots.current.values()) resolve(null)
+		pendingSnapshots.current.clear()
 	}, [built, restarts])
 
 	if ('error' in built) {
@@ -598,7 +614,7 @@ function WidgetFrame({ shape, height, interactive }: { shape: WidgetShape; heigh
 	return (
 		<>
 			<iframe
-				key={restarts}
+				key={`${sourceKey}\0${restarts}`}
 				ref={frameRef}
 				title={shape.props.title || 'Widget'}
 				sandbox="allow-scripts"

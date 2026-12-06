@@ -143,12 +143,16 @@ export function checkGraph(props: GraphShapeProps): { key: string; text: string 
  * and further for long numbers, so they never run into each other.
  */
 export function gridStep(range: number, pixels: number, largest = 0, vertical = false): number {
-	const chars = Math.max(2, formatTick(largest || range, range / 10).length)
+	if (!Number.isFinite(range) || range <= 0) return 1
+	const safePixels = Number.isFinite(pixels) && pixels > 0 ? pixels : 100
+	const safeLargest = Number.isFinite(largest) ? largest : 0
+	const chars = Math.max(2, formatTick(safeLargest || range, range / 10).length)
 	// Numbers stacked up an axis need only their height and a gap; numbers side by side need their width.
 	const gap = vertical ? 36 : Math.max(60, chars * 8 + 20)
-	const raw = (range * gap) / Math.max(pixels, 1)
+	const raw = Math.max(1e-9, (range * gap) / safePixels)
 	const power = Math.pow(10, Math.floor(Math.log10(raw)))
-	return ([1, 2, 5, 10].map((m) => m * power).find((step) => step >= raw) ?? 10 * power)
+	const step = [1, 2, 5, 10].map((m) => m * power).find((s) => s >= raw) ?? 10 * power
+	return Number.isFinite(step) && step > 0 ? step : 1
 }
 
 /**
@@ -156,6 +160,7 @@ export function gridStep(range: number, pixels: number, largest = 0, vertical = 
  * exponent for very large or very small numbers, such as 1.5e7.
  */
 function formatTick(value: number, step: number): string {
+	if (!Number.isFinite(step) || step <= 0 || !Number.isFinite(value)) return ''
 	const rounded = Math.round(value / step) * step
 	if (rounded === 0) return '0'
 	if (Math.abs(rounded) >= 1e5 || step < 1e-3) {
@@ -356,6 +361,21 @@ function onCurveTolerance(y: number) {
 	return Math.max(1e-6, Math.abs(y) * 0.05 + 0.05)
 }
 
+const keepCurveCache = new Map<string, CompiledExpression | null>()
+
+function compileCachedCurve(expression: string): CompiledExpression | null {
+	if (keepCurveCache.has(expression)) return keepCurveCache.get(expression) ?? null
+	let fn: CompiledExpression | null = null
+	try {
+		fn = compileExpression(expression)
+	} catch {
+		fn = null
+	}
+	if (keepCurveCache.size > 500) keepCurveCache.clear()
+	keepCurveCache.set(expression, fn)
+	return fn
+}
+
 /**
  * The marked points after a parameter change, with each point that was on a
  * curve moved to stay on it. Null when nothing moves: no parameter changed,
@@ -369,13 +389,7 @@ export function keepPointsOnCurves(prev: GraphShapeProps, next: GraphShapeProps)
 	const after = parameterScope(next.parameters)
 	if (Object.keys(after).every((k) => before[k] === after[k])) return null
 	if (prev.functions.length !== next.functions.length || prev.functions.some((f, i) => f.expression !== next.functions[i].expression)) return null
-	const fns = next.functions.map((f) => {
-		try {
-			return compileExpression(f.expression)
-		} catch {
-			return null
-		}
-	})
+	const fns = next.functions.map((f) => compileCachedCurve(f.expression))
 	let changed = false
 	const moved = points.map((p, i) => {
 		const old = prev.points?.[i]
@@ -520,7 +534,7 @@ export function graphLabels(input: {
 				const d = step === 0 ? 0 : (step % 2 ? 1 : -1) * Math.ceil(step / 2)
 				const x = Math.max(2, Math.min(w - bw - 2, cx + d * stepX))
 				const y = Math.max(2, Math.min(h - bh - 2, cy + (stepX ? 0 : d * bh * 0.6)))
-				const r = labelBox(text, size, x, y)
+				const r = { minX: x, minY: y, maxX: x + bw, maxY: y + bh }
 				if (clear(r)) return r
 			}
 		}
@@ -531,7 +545,7 @@ export function graphLabels(input: {
 			for (let x = 2; x + bw <= w - 2; x += 8) {
 				const d = Math.hypot(x - ax, y - ay)
 				if (best && d >= best.d) continue
-				const r = labelBox(text, size, x, y)
+				const r = { minX: x, minY: y, maxX: x + bw, maxY: y + bh }
 				if (clear(r)) best = { r, d }
 			}
 		}

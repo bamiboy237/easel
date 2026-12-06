@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Geometry2d, HTMLContainer, Rectangle2d, RecordProps, ShapeUtil, T, TLShape, useEditor } from 'tldraw'
 import { parametersHeight } from './GraphShapeUtil'
 import { playbackStep } from './playback'
@@ -129,13 +129,13 @@ function Simulation({ shape }: { shape: SimulationShape }) {
 	const projectile = projectileFrom(parameters)
 	const summary = projectileSummary(projectile)
 	const plotHeight = Math.max(80, h - CONTROLS - parametersHeight(parameters))
-	const [time, setTime] = useState(summary.flight)
-	const [playing, setPlaying] = useState(false)
+	const [playback, setPlayback] = useState({ time: summary.flight, playing: false })
+	const { time, playing } = playback
 	const editor = useEditor()
 	const frame = useRef(0)
 
 	// A new flight time, from new parameters, keeps the playhead inside the flight.
-	useEffect(() => setTime((t) => Math.min(t, summary.flight)), [summary.flight])
+	useEffect(() => setPlayback((s) => ({ ...s, time: Math.min(s.time, summary.flight) })), [summary.flight])
 
 	useEffect(() => {
 		if (!playing) return
@@ -144,14 +144,12 @@ function Simulation({ shape }: { shape: SimulationShape }) {
 			// The clock holds while the canvas pans or zooms.
 			const dt = playbackStep(editor, (now - last) / 1000)
 			last = now
-			if (dt > 0) setTime((t) => {
-				const next = t + dt
-				if (next >= summary.flight) {
-					setPlaying(false)
-					return summary.flight
-				}
-				return next
-			})
+			if (dt > 0) {
+				setPlayback((s) => {
+					const next = s.time + dt
+					return next >= summary.flight ? { time: summary.flight, playing: false } : { ...s, time: next }
+				})
+			}
 			frame.current = requestAnimationFrame(step)
 		}
 		frame.current = requestAnimationFrame(step)
@@ -164,12 +162,16 @@ function Simulation({ shape }: { shape: SimulationShape }) {
 	const scale = Math.min((w - MARGIN * 2) / worldW, (plotHeight - MARGIN * 2) / worldH)
 	const ground = plotHeight - MARGIN
 	const toScreen = (x: number, y: number) => ({ x: MARGIN + x * scale, y: ground - y * scale })
-	const samples = 60
-	const path = Array.from({ length: samples + 1 }, (_, i) => {
-		const point = projectileAt(projectile, (summary.flight * i) / samples)
-		const s = toScreen(point.x, Math.max(0, point.y))
-		return `${i === 0 ? 'M' : 'L'}${s.x.toFixed(1)},${s.y.toFixed(1)}`
-	}).join(' ')
+	const path = useMemo(() => {
+		const samples = 60
+		return Array.from({ length: samples + 1 }, (_, i) => {
+			const point = projectileAt(projectile, (summary.flight * i) / samples)
+			const x = MARGIN + point.x * scale
+			const y = ground - Math.max(0, point.y) * scale
+			return `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`
+		}).join(' ')
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [projectile.speed, projectile.angle, projectile.gravity, projectile.height, summary.flight, scale, ground])
 	const now = projectileAt(projectile, time)
 	const ball = toScreen(now.x, Math.max(0, now.y))
 	const f = (n: number) => (Math.round(n * 10) / 10).toString()
@@ -193,10 +195,12 @@ function Simulation({ shape }: { shape: SimulationShape }) {
 					<button
 						className="simulation-play"
 						aria-label={playing ? 'Pause' : 'Play'}
-						onClick={() => {
-							if (!playing && time >= summary.flight) setTime(0)
-							setPlaying((p) => !p)
-						}}
+						onClick={() =>
+							setPlayback((s) => ({
+								playing: !s.playing,
+								time: !s.playing && s.time >= summary.flight ? 0 : s.time,
+							}))
+						}
 					>
 						{playing ? <PauseGlyph /> : <PlayGlyph />}
 					</button>
@@ -209,10 +213,7 @@ function Simulation({ shape }: { shape: SimulationShape }) {
 						value={time}
 						style={rangeFill(time, 0, summary.flight)}
 						aria-label="Time"
-						onChange={(e) => {
-							setPlaying(false)
-							setTime(Number(e.currentTarget.value))
-						}}
+						onChange={(e) => setPlayback({ playing: false, time: Number(e.currentTarget.value) })}
 					/>
 					<span className="player-time">
 						{time.toFixed(1)} / {summary.flight.toFixed(1)} s

@@ -25,9 +25,17 @@ def ensure_fonts(font_root, out_dir):
 
             font = TTFont(os.path.join(font_root, f"source-serif-4-latin-standard-{style}.woff2"))
             font.flavor = None
-            tmp = path + ".tmp"
-            font.save(tmp)
-            os.replace(tmp, path)
+            tmp = f"{path}.{os.getpid()}.tmp"
+            try:
+                font.save(tmp)
+                os.replace(tmp, path)
+            except Exception:
+                try:
+                    if os.path.exists(tmp):
+                        os.remove(tmp)
+                except OSError:
+                    pass
+                raise
         paths.append(path)
     return paths
 

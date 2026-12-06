@@ -19,7 +19,13 @@ export interface SmokeResult {
  * slider, number field, and drag handle must change its state or its drawing.
  * Nothing it does reaches the board.
  */
-export function smokeTestWidget(source: WidgetSource, values: WidgetValues, size: { width: number; height: number }): Promise<SmokeResult> {
+export function smokeTestWidget(
+	source: WidgetSource,
+	values: WidgetValues,
+	size: { width: number; height: number },
+	signal?: AbortSignal
+): Promise<SmokeResult> {
+	if (signal?.aborted) return Promise.resolve({ tested: 0, problems: ['Stopped.'], fatal: false })
 	const built = buildWidgetDocument(source, values, { smoke: true })
 	if ('error' in built) return Promise.resolve({ tested: 0, problems: [built.error], fatal: true })
 	return new Promise((resolve) => {
@@ -42,12 +48,18 @@ export function smokeTestWidget(source: WidgetSource, values: WidgetValues, size
 			zIndex: '-1',
 		})
 		let loopError: string | null = null
+		const scriptErrors: string[] = []
+		let settled = false
 		const finish = (result: SmokeResult) => {
+			if (settled) return
+			settled = true
 			clearTimeout(timer)
 			window.removeEventListener('message', onMessage)
+			signal?.removeEventListener('abort', onAbort)
 			frame.remove()
 			resolve(result)
 		}
+		const onAbort = () => finish({ tested: 0, problems: ['Stopped.'], fatal: false })
 		const onMessage = (event: MessageEvent) => {
 			if (event.source !== frame.contentWindow) return
 			const read = readWidgetMessage(event.data)
@@ -56,14 +68,25 @@ export function smokeTestWidget(source: WidgetSource, values: WidgetValues, size
 			if (message.type === 'error' && message.kind === 'loop') {
 				loopError = message.message
 				finish({ tested: 0, problems: [`Its code ran too long without a break: ${message.message}`], fatal: true })
+			} else if (message.type === 'error') {
+				if (scriptErrors.length < 5) scriptErrors.push(message.message)
 			} else if (message.type === 'smoke') {
 				finish({ tested: message.tested, problems: message.problems, fatal: message.fatal })
 			}
 		}
 		const timer = setTimeout(
-			() => finish({ tested: 0, problems: [loopError ?? 'It did not finish starting and using its controls within 20 seconds.'], fatal: false }),
+			() =>
+				finish({
+					tested: 0,
+					problems: [
+						loopError ??
+							(scriptErrors.length ? `The script threw an error as it started: ${scriptErrors[0]}` : 'It did not finish starting and using its controls within 20 seconds.'),
+					],
+					fatal: scriptErrors.length > 0,
+				}),
 			SMOKE_TIMEOUT_MS
 		)
+		signal?.addEventListener('abort', onAbort, { once: true })
 		window.addEventListener('message', onMessage)
 		frame.srcdoc = built.doc
 		document.body.appendChild(frame)

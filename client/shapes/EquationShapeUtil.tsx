@@ -187,7 +187,7 @@ function Equation({ shape }: { shape: EquationShape }) {
 					className="equation-source"
 					autoFocus
 					spellCheck={false}
-					defaultValue={latex}
+					value={latex}
 					aria-label="Equation, in LaTeX"
 					onPointerDown={(e) => e.stopPropagation()}
 					onKeyDown={(e) => {

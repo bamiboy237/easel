@@ -195,7 +195,7 @@ function Video({ shape }: { shape: VideoShape }) {
 					{title}
 				</div>
 				{status === 'ready' && shape.props.renderKey ? (
-					<Player shape={shape} height={area} />
+					<Player key={shape.props.renderKey} shape={shape} height={area} />
 				) : (
 					<>
 						<div className="widget-frame" style={{ height: area }}>

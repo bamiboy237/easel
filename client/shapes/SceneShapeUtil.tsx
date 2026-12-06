@@ -614,18 +614,36 @@ function renderObjects(
 								// The path a point has followed from time 0 to now.
 								const samples = traces[id]
 								if (!samples || duration <= 0 || time <= 0) return null
-								const upTo = samples.slice(0, Math.max(2, Math.ceil((time / duration) * (samples.length - 1)) + 1))
-								const path = upTo.filter((p) => Number.isFinite(p[0]) && Number.isFinite(p[1]))
-								if (path.length < 2) return null
+								const end = Math.min(samples.length, Math.max(2, Math.ceil((time / duration) * (samples.length - 1)) + 1))
+								const segments: [number, number][][] = []
+								let current: [number, number][] = []
+								for (let i = 0; i < end; i++) {
+									const pt = samples[i]
+									if (Number.isFinite(pt[0]) && Number.isFinite(pt[1])) {
+										current.push(pt)
+									} else if (current.length >= 2) {
+										segments.push(current)
+										current = []
+									} else {
+										current = []
+									}
+								}
+								if (current.length >= 2) segments.push(current)
+								if (segments.length === 0) return null
 								return (
-									<Polyline
-										points={path}
-										color={color}
-										weight={1.5}
-										strokeStyle="dashed"
-										fillOpacity={0}
-										strokeOpacity={0.7}
-									/>
+									<>
+										{segments.map((path, idx) => (
+											<Polyline
+												key={idx}
+												points={path}
+												color={color}
+												weight={1.5}
+												strokeStyle="dashed"
+												fillOpacity={0}
+												strokeOpacity={0.7}
+											/>
+										))}
+									</>
 								)
 							}
 							case 'label':
@@ -771,8 +789,8 @@ function layoutLabels(
 				case 'trace': {
 					const samples = traces[id]
 					if (!samples || duration <= 0 || time <= 0) break
-					const upTo = samples.slice(0, Math.max(2, Math.ceil((time / duration) * (samples.length - 1)) + 1))
-					obstacles.strokes.push(...sampleStroke(upTo.filter(finite), u))
+					const end = Math.min(samples.length, Math.max(2, Math.ceil((time / duration) * (samples.length - 1)) + 1))
+					obstacles.strokes.push(...sampleStroke(samples.slice(0, end), u))
 					break
 				}
 				case 'label': {

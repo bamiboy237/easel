@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
-import { Editor, useValue } from 'tldraw'
+import { useEffect, useRef } from 'react'
+import { Editor } from 'tldraw'
 
 /**
  * How long after the last camera change the canvas still counts as moving.
@@ -42,41 +42,50 @@ export function playbackStep(editor: Editor | null | undefined, dt: number): num
 	return isCanvasMoving(editor) ? 0 : dt
 }
 
-/** True while the canvas moves, and until it has been still for a moment. */
-function useCanvasMoving(editor: Editor): boolean {
-	const camera = useValue('camera', () => editor.getCamera(), [editor])
-	const [moving, setMoving] = useState(false)
-	const first = useRef(true)
-	useEffect(() => {
-		if (first.current) {
-			first.current = false
-			return
-		}
-		setMoving(true)
-		const timer = setTimeout(() => setMoving(false), SETTLE_MS)
-		return () => clearTimeout(timer)
-	}, [camera])
-	return moving
-}
-
 /**
  * Hold a playing video while the canvas moves, and let it go on when the
- * camera settles. The video's own play state is untouched: `heldRef` is true
- * while the pause is ours, so the player can ignore that pause event.
+ * camera settles. Imperative so panning or zooming causes zero React re-renders.
+ * The video's own play state is untouched: `heldRef` is true while the pause
+ * is ours, so the player can ignore that pause event.
  */
 export function useHoldVideoWhileMoving(editor: Editor, ref: { current: HTMLVideoElement | null }) {
-	const moving = useCanvasMoving(editor)
 	const heldRef = useRef(false)
 	useEffect(() => {
-		const video = ref.current
-		if (!video) return
-		if (moving && !video.paused) {
-			heldRef.current = true
-			video.pause()
-		} else if (!moving && heldRef.current) {
-			heldRef.current = false
-			void video.play().catch(() => {})
+		let lastCam = editor.getCamera()
+		let timer: ReturnType<typeof setTimeout> | null = null
+		const check = () => {
+			const cam = editor.getCamera()
+			const moved = cam.x !== lastCam.x || cam.y !== lastCam.y || cam.z !== lastCam.z
+			lastCam = cam
+			if (!moved && editor.getCameraState() !== 'moving') return
+			const video = ref.current
+			if (video && !video.paused) {
+				heldRef.current = true
+				video.pause()
+			}
+			if (!heldRef.current) return
+			if (timer) clearTimeout(timer)
+			timer = setTimeout(() => {
+				timer = null
+				if (editor.getCameraState() === 'moving') {
+					check()
+					return
+				}
+				if (heldRef.current) {
+					heldRef.current = false
+					void ref.current?.play().catch(() => {})
+				}
+			}, SETTLE_MS)
 		}
-	}, [moving, ref])
+		const unlisten = editor.store.listen(check, { scope: 'session' })
+		return () => {
+			unlisten()
+			if (timer) clearTimeout(timer)
+			if (heldRef.current) {
+				heldRef.current = false
+				void ref.current?.play().catch(() => {})
+			}
+		}
+	}, [editor, ref])
 	return heldRef
 }
